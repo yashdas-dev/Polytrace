@@ -1,0 +1,222 @@
+{% extends "base.html" %}
+{% block title %}PolyTrace — Sandbox Sign In &amp; Facility Onboarding{% endblock %}
+
+{% block body %}
+<div class="container-fluid px-0 min-vh-100">
+  <div class="row g-0 min-vh-100">
+    <!-- Left Brand & Ledger Authority Panel -->
+    <aside class="col-lg-5 pt-primary-panel p-4 p-lg-5 d-flex flex-column justify-content-between gap-4">
+      <div class="d-flex flex-column gap-4">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <span class="d-inline-flex align-items-center justify-content-center rounded" style="width:40px;height:40px;background-color:var(--pt-success);">
+            <span class="material-symbols-outlined text-white">recycling</span>
+          </span>
+          <span class="font-headline fw-bold fs-5">PolyTrace</span>
+          {% if sandbox_mode %}
+          <span class="pt-sandbox-badge ms-1">
+            <span class="material-symbols-outlined" style="font-size:13px">science</span>
+            <span>SANDBOX ENV</span>
+          </span>
+          {% endif %}
+        </div>
+
+        <div class="d-flex flex-column gap-3" style="max-width: 460px;">
+          <h1 class="font-headline fw-bold display-6 text-white mb-0">
+            PolyTrace: Tamper-Proof Plastic Recycling &amp; EPR Verification
+          </h1>
+          <p class="mb-0 fs-6" style="color: #DBE5DE;">
+            Eliminating double-counting and fraudulent EPR claims with mass-balance tracking,
+            hardware-signed telemetry, MCA/UBO validation, and SHA-256 hash-chained audit logs.
+          </p>
+        </div>
+      </div>
+
+      <div class="pt-3 border-top pt-primary-panel-border d-flex flex-column gap-2">
+        <div class="d-flex align-items-center gap-2">
+          <span class="material-symbols-outlined flex-shrink-0" style="color: var(--pt-inverse-primary);">verified_user</span>
+          <span class="fw-bold">CPCB EPR Portal, MCA CIN &amp; GSTIN Reconciled</span>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+          <span class="material-symbols-outlined flex-shrink-0" style="color: var(--pt-inverse-primary);">lock</span>
+          <span style="color: #DBE5DE;">Append-only SHA-256 chain • One-to-one plastic accountability</span>
+        </div>
+        {% if integrations %}
+        <div class="d-flex align-items-center gap-2 mt-1">
+          <span class="material-symbols-outlined flex-shrink-0" style="color: var(--pt-inverse-primary);">api</span>
+          <span style="color: #DBE5DE;">
+            {{ integrations|selectattr('mode', 'ne', 'SANDBOX_SIM')|rejectattr('mode', 'eq', 'SANDBOX_IVR')|list|length }} live integrations active • Deterministic sandbox adapters enabled
+          </span>
+        </div>
+        {% endif %}
+      </div>
+    </aside>
+
+    <!-- Right Authentication Card -->
+    <main class="col-lg-7 d-flex align-items-center justify-content-center p-3 p-sm-4 p-lg-5">
+      <div class="pt-card p-3 p-sm-4 p-md-5 w-100" style="max-width: 580px;">
+        <div id="pt-live-feedback" class="mb-3 d-flex flex-column gap-2 d-none" aria-live="polite"></div>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            <div class="mb-3 d-flex flex-column gap-2">
+              {% for category, msg in messages %}
+                {% set cat = 'danger' if category == 'error' else category %}
+                {% set icon = 'check_circle' if cat == 'success' else ('warning' if cat == 'warning' else ('gpp_bad' if cat == 'danger' else 'info')) %}
+                <div class="pt-feedback-alert pt-feedback-{{ cat }} alert-dismissible fade show" role="alert">
+                  <div class="d-flex align-items-start gap-2 min-w-0">
+                    <span class="material-symbols-outlined flex-shrink-0 mt-1" style="font-size:20px">{{ icon }}</span>
+                    <div class="text-break">{{ msg }}</div>
+                  </div>
+                  <button type="button" class="btn-close flex-shrink-0" data-bs-dismiss="alert" aria-label="Close"></button>
+                </div>
+              {% endfor %}
+            </div>
+          {% endif %}
+        {% endwith %}
+
+        <!-- Login / Register Tabs -->
+        <div class="pt-surface-low rounded p-1 d-grid gap-1 mb-4" style="grid-template-columns: 1fr 1fr;">
+          <button type="button" data-auth-tab="login" class="btn btn-sm fw-bold bg-white shadow-sm active">
+            Sandbox Sign In
+          </button>
+          <button type="button" data-auth-tab="register" class="btn btn-sm fw-bold text-secondary">
+            Register Facility
+          </button>
+        </div>
+
+        <div class="mb-3">
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-1">
+            <h2 id="auth-card-title" class="font-headline fw-semibold fs-4 mb-0">Sandbox Facility &amp; Auditor Sign In</h2>
+            <span class="pt-sandbox-badge">SANDBOX CREDENTIALS</span>
+          </div>
+          <p id="auth-card-desc" class="text-secondary mb-0">
+            Select a sandbox node preset below or enter registered node credentials to open your workspace.
+          </p>
+        </div>
+
+        <form id="polytrace-login-form" method="POST" action="{{ url_for('login') }}" data-loading-label="Authenticating..." class="d-flex flex-column gap-3">
+          <input type="hidden" id="auth-mode-input" name="auth_mode" value="login" />
+
+          <div>
+            <label class="form-label fw-bold small mb-1" for="login-facility-input">Facility / Municipal Ward Name</label>
+            <input
+              type="text"
+              id="login-facility-input"
+              name="facility_name"
+              class="form-control"
+              value="SwachhPre-Process Facility A — Pimpri"
+              placeholder="Enter registered facility or ward name"
+              required
+            />
+          </div>
+
+          <div>
+            <label class="form-label fw-bold small mb-1" for="login-code-input">Sandbox GSTIN or Ward Code</label>
+            <div class="input-group">
+              <span class="input-group-text bg-white">
+                <span class="material-symbols-outlined text-secondary" style="font-size:18px">badge</span>
+              </span>
+              <input
+                type="text"
+                id="login-code-input"
+                name="facility_code"
+                class="form-control font-mono-pt"
+                value="27AABCS8421M1Z4"
+                placeholder="e.g. 27AABCS8421M1Z4 or WARD-14-MAPUSA"
+                required
+              />
+            </div>
+          </div>
+
+          <div id="register-role-group" class="d-none d-flex flex-column gap-3">
+            <div>
+              <label class="form-label fw-bold small mb-1" for="login-role-select">Select Supply Chain Role</label>
+              <select id="login-role-select" name="role" class="form-select">
+                {% for r in roles %}
+                <option
+                  value="{{ r.id }}"
+                  data-facility="{{ r.default_facility }}"
+                  data-code="{{ r.default_code }}"
+                  {% if r.id == 'facility_a' %}selected{% endif %}
+                >
+                  {{ r.select_label }}
+                </option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="row g-2">
+              <div class="col-sm-6">
+                <label class="form-label fw-bold small mb-1">MCA CIN Number</label>
+                <input type="text" name="cin_number" placeholder="U37100MH2020PTC341200" class="form-control font-mono-pt" />
+              </div>
+              <div class="col-sm-6">
+                <label class="form-label fw-bold small mb-1">CPCB PIBO Reg No (Brand Owners)</label>
+                <input type="text" name="pibo_reg_no" placeholder="CPCB-PIBO-MH-2026-0042" class="form-control font-mono-pt" />
+              </div>
+              <div class="col-sm-6">
+                <label class="form-label fw-bold small mb-1">Director PAN / DIN (UBO Check)</label>
+                <input type="text" name="pan_or_din" placeholder="PAN:AABCS8421M" class="form-control font-mono-pt" />
+              </div>
+              <div class="col-sm-6">
+                <label class="form-label fw-bold small mb-1">Registered Mobile (Salted Hash)</label>
+                <input type="text" name="mobile_number" placeholder="+91 90000 12345 (Sandbox)" class="form-control font-mono-pt" />
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <label class="form-label fw-bold small mb-0" for="login-pass-input">Sandbox Access Passphrase</label>
+              <span class="font-mono-pt text-secondary" style="font-size:11px;">Local Sandbox Key</span>
+            </div>
+            <div class="input-group">
+              <span class="input-group-text bg-white">
+                <span class="material-symbols-outlined text-secondary" style="font-size:18px">key</span>
+              </span>
+              <input
+                type="password"
+                id="login-pass-input"
+                name="password"
+                class="form-control font-mono-pt"
+                value="PolyTrace#Sandbox2026"
+                placeholder="Enter sandbox passphrase"
+              />
+            </div>
+          </div>
+
+          <div id="register-kyb-hint" class="d-none pt-surface-low rounded p-3 small text-secondary">
+            New corporate facilities &amp; Brand Owners undergo MCA CIN + CPCB PIBO + UBO PAN hash verification
+            to block shell entities and circular self-dealing.
+          </div>
+
+          <button type="submit" class="btn btn-pt-success py-2 d-flex align-items-center justify-content-center gap-2 mt-1">
+            <span>Continue to Role Dashboard</span>
+            <span class="material-symbols-outlined" style="font-size:18px">arrow_forward</span>
+          </button>
+        </form>
+
+        <!-- Role Preset Switcher -->
+        <div class="mt-4 pt-3 border-top">
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <span class="small fw-bold text-secondary">Sandbox Node Presets (Click to Autofill)</span>
+            <span class="font-mono-pt text-secondary" style="font-size:11px;">All 7 Supply Chain Roles</span>
+          </div>
+          <div class="d-flex flex-wrap gap-2">
+            {% for r in roles %}
+            <button
+              type="button"
+              data-role-preset="{{ r.id }}"
+              data-facility="{{ r.default_facility }}"
+              data-code="{{ r.default_code }}"
+              class="btn btn-sm fw-bold {% if r.id == 'facility_a' %}btn-pt-success{% else %}btn-outline-secondary{% endif %}"
+            >
+              {{ r.label }}
+            </button>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+{% endblock %}

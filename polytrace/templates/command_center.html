@@ -1,0 +1,568 @@
+{% extends "base.html" %}
+{% block title %}PolyTrace — Auditor &amp; Regulator Command Center{% endblock %}
+
+{% block content %}
+<!-- Top Tab Switcher + Sweep Action + Chain Height -->
+<div class="d-flex flex-column flex-lg-row align-items-stretch align-items-lg-center justify-content-between gap-3 mb-4">
+  <div class="pt-surface-low rounded p-1 d-flex flex-wrap gap-1 align-self-start">
+    <a
+      href="{{ url_for('command_center', tab='overview') }}"
+      class="btn btn-sm fw-bold d-inline-flex align-items-center gap-1 {% if active_tab == 'overview' %}bg-white shadow-sm text-dark{% else %}text-secondary{% endif %}"
+    >
+      <span class="material-symbols-outlined" style="font-size:18px">monitoring</span>
+      <span>Auditor Overview</span>
+    </a>
+    <a
+      href="{{ url_for('command_center', tab='governance') }}"
+      class="btn btn-sm fw-bold d-inline-flex align-items-center gap-2 {% if active_tab == 'governance' %}bg-white shadow-sm text-dark{% else %}text-secondary{% endif %}"
+    >
+      <span class="material-symbols-outlined" style="font-size:18px">admin_panel_settings</span>
+      <span>Admin Governance &amp; Queues</span>
+      {% if pending_admin_total > 0 %}
+      <span class="pt-pill pt-pill-warning py-0 px-2 font-mono-pt">{{ pending_admin_total }}</span>
+      {% endif %}
+    </a>
+  </div>
+
+  <div class="d-flex flex-wrap align-items-center gap-2">
+    <form method="POST" action="{{ url_for('command_center') }}" data-loading-label="Running Sweep...">
+      <input type="hidden" name="action" value="run_sweep" />
+      <button type="submit" class="btn btn-sm btn-pt-secondary d-inline-flex align-items-center gap-1">
+        <span class="material-symbols-outlined" style="font-size:16px">radar</span>
+        <span>Run TTL &amp; Z-Score Sweep</span>
+      </button>
+    </form>
+    <span class="pt-pill pt-pill-neutral font-mono-pt">
+      <span class="material-symbols-outlined text-success" style="font-size:15px">lock</span>
+      <span>Chain Height: {{ chain_height }} Blocks</span>
+    </span>
+  </div>
+</div>
+
+{% if active_tab == 'overview' %}
+<!-- EPR Certificate Verification Search -->
+<section class="pt-card p-3 p-md-4 mb-4">
+  <form method="GET" action="{{ url_for('command_center') }}" class="d-flex flex-column flex-sm-row gap-2">
+    <input type="hidden" name="tab" value="overview" />
+    <div class="input-group flex-grow-1">
+      <span class="input-group-text bg-white">
+        <span class="material-symbols-outlined text-secondary" style="font-size:18px">search</span>
+      </span>
+      <input type="text" name="cert_q" value="{{ cert_q }}" placeholder="Verify EPR Certificate ID (e.g., EPR-889)" class="form-control font-mono-pt" />
+    </div>
+    <button type="submit" class="btn btn-pt-success px-4 d-inline-flex align-items-center justify-content-center gap-1 flex-shrink-0">
+      <span class="material-symbols-outlined" style="font-size:18px">verified_user</span>
+      <span>Check Authenticity</span>
+    </button>
+  </form>
+
+  {% if searched_cert %}
+  <div class="mt-3 rounded p-3 border border-success d-flex flex-column flex-md-row justify-content-between gap-2" style="background-color: var(--pt-success-container); color: var(--pt-on-success-container);">
+    <div class="min-w-0">
+      <div class="font-headline fw-bold">
+        Verified Authentic: {{ searched_cert.cert_id }} ({{ "{:,.0f}".format(searched_cert.weight_kg) }} kg {{ searched_cert.polymer }})
+        <span class="font-mono-pt small">[{{ searched_cert.status }} • CPCB: {{ searched_cert.cpcb_sync_status }}]</span>
+      </div>
+      <div class="font-mono-pt small text-break">
+        PIBO: {{ searched_cert.pibo_owner }} • Invoice: {{ searched_cert.outbound_invoice }} • Energy: {{ "{:,.0f}".format(searched_cert.kwh_used) }} kWh
+      </div>
+      <div class="font-mono-pt small text-break">SHA-256 Root: {{ searched_cert.chain_root_hash }}</div>
+    </div>
+    <div class="d-flex flex-wrap gap-2 align-self-start flex-shrink-0">
+      <a href="{{ url_for('verify_certificate', cert_id=searched_cert.cert_id) }}" class="btn btn-sm btn-pt-success">QR Verifier</a>
+      <a href="{{ url_for('command_center', tab='overview') }}" class="btn btn-sm btn-outline-success">Dismiss</a>
+    </div>
+  </div>
+  {% elif search_not_found %}
+  <div class="mt-3 alert alert-danger mb-0 d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span>Certificate "{{ cert_q }}" not found in the PolyTrace append-only ledger.</span>
+    <a href="{{ url_for('command_center', tab='overview') }}" class="btn btn-sm btn-outline-danger">Dismiss</a>
+  </div>
+  {% endif %}
+</section>
+
+<!-- 3 Audit KPI Cards -->
+<section class="row g-3 g-md-4 mb-4">
+  <div class="col-12 col-sm-6 col-lg-4">
+    <div class="pt-card p-3 p-sm-4 h-100 d-flex flex-column justify-content-between">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <span class="small fw-bold text-secondary text-uppercase">Verified Recycled Plastic</span>
+        <span class="material-symbols-outlined text-success">recycling</span>
+      </div>
+      <div class="pt-kpi-number tabular-nums">{{ "{:,.0f}".format(verified_recycled_kg) }} kg</div>
+    </div>
+  </div>
+
+  <div class="col-12 col-sm-6 col-lg-4">
+    <div class="pt-card p-3 p-sm-4 h-100 d-flex flex-column justify-content-between">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <span class="small fw-bold text-secondary text-uppercase">Blocked Alerts &amp; Open Flags</span>
+        <span class="material-symbols-outlined text-danger">gpp_bad</span>
+      </div>
+      <div class="pt-kpi-number text-danger tabular-nums">
+        {{ fraud_alerts|length }}
+        <span class="fs-6 text-secondary fw-normal d-inline-block">/ {{ open_flags_count }} Open Flags</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-lg-4">
+    <div class="pt-card p-3 p-sm-4 h-100 d-flex flex-column justify-content-between">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <span class="small fw-bold text-secondary text-uppercase">SHA-256 Ledger Integrity</span>
+        <span class="material-symbols-outlined text-success">verified_user</span>
+      </div>
+      <div class="pt-kpi-number {% if chain_valid %}text-success{% else %}text-danger{% endif %} mb-2">
+        {{ '100% Valid' if chain_valid else 'Tamper Detected' }}
+      </div>
+      <div class="pt-2 border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span class="pt-pill pt-pill-neutral">Read-Only Immutable View</span>
+        <form method="POST" action="{{ url_for('command_center') }}" data-loading-label="Verifying...">
+          <input type="hidden" name="action" value="reverify_chain" />
+          <button type="submit" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1">
+            <span class="material-symbols-outlined" style="font-size:15px">refresh</span>
+            <span>Re-Verify</span>
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Horizontal 5-Step Lineage Tracker -->
+{% if active_lineage %}
+<section class="pt-card p-3 p-sm-4 mb-4">
+  <div class="pt-card-header-line pb-3 mb-3 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2">
+    <div>
+      <h2 class="font-headline fw-semibold fs-5 mb-1">Batch {{ active_lineage.parent_batch_id }} Cryptographic Mass-Balance Lineage</h2>
+      <p class="text-secondary mb-0">End-to-end chain of custody + CPCB sync status ({{ active_lineage.cpcb_sync_status }}).</p>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      {% if lineage_records|length > 1 %}
+      <form method="GET" action="{{ url_for('command_center') }}">
+        <input type="hidden" name="tab" value="overview" />
+        <select name="lineage" class="form-select form-select-sm font-mono-pt" onchange="this.form.submit()">
+          {% for l in lineage_records %}
+          <option value="{{ l.epr_cert_id }}" {% if l.epr_cert_id == active_lineage.epr_cert_id %}selected{% endif %}>
+            {{ l.parent_batch_id }} → {{ l.epr_cert_id }}
+          </option>
+          {% endfor %}
+        </select>
+      </form>
+      {% endif %}
+      <a href="{{ url_for('verify_certificate', cert_id=active_lineage.epr_cert_id) }}" class="btn btn-sm btn-outline-success text-nowrap">Public QR Verifier</a>
+    </div>
+  </div>
+
+  <div class="row g-2 g-md-3">
+    <div class="col-6 col-md-4 col-xl"><div class="pt-surface-low rounded p-3 h-100"><div class="fw-bold">Municipal</div><div class="text-secondary tabular-nums">{{ "{:,.0f}".format(active_lineage.municipal_kg) }} kg</div></div></div>
+    <div class="col-6 col-md-4 col-xl"><div class="pt-surface-low rounded p-3 h-100"><div class="fw-bold">MRF Split</div><div class="text-secondary tabular-nums">{{ "{:,.0f}".format(active_lineage.mrf_kg) }} kg</div></div></div>
+    <div class="col-6 col-md-4 col-xl"><div class="pt-surface-low rounded p-3 h-100"><div class="fw-bold">Facility A Flakes</div><div class="text-secondary tabular-nums">{{ "{:,.0f}".format(active_lineage.facility_a_kg) }} kg</div></div></div>
+    <div class="col-6 col-md-6 col-xl"><div class="pt-surface-low rounded p-3 h-100"><div class="fw-bold">Facility B Pellets</div><div class="text-secondary tabular-nums">{{ "{:,.0f}".format(active_lineage.facility_b_kg) }} kg ({{ "{:,.0f}".format(active_lineage.facility_b_kwh) }} kWh)</div></div></div>
+    <div class="col-12 col-md-6 col-xl"><div class="rounded p-3 h-100 border border-success" style="background-color: var(--pt-success-container); color: var(--pt-on-success-container);"><div class="fw-bold">{{ active_lineage.epr_cert_id }}</div><div class="small fw-bold">{{ active_lineage.cpcb_sync_status }}</div></div></div>
+  </div>
+</section>
+{% endif %}
+
+<!-- Statistical Yield & Energy Anomaly Engine (Z-Score) -->
+<section class="mb-4">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <h2 class="font-headline fw-semibold fs-5 mb-0">Facility Statistical Anomaly Engine (Z-Score Risk 0–100)</h2>
+    <span class="pt-pill pt-pill-info">Yield Variance • Moisture • kWh/kg Peer Baseline</span>
+  </div>
+  <div class="pt-card overflow-hidden">
+    <div class="table-responsive">
+      <table class="table pt-table table-hover mb-0">
+        <thead>
+          <tr>
+            <th>Facility</th>
+            <th>Role / Code</th>
+            <th class="text-end">Batches</th>
+            <th class="text-end">Avg Yield</th>
+            <th class="text-end">kWh/kg</th>
+            <th class="text-end">Max Z-Score</th>
+            <th>Risk Score</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in facility_risk_scores %}
+          <tr>
+            <td class="fw-bold">{{ s.facility_name }}</td>
+            <td class="font-mono-pt small text-nowrap">{{ s.role|upper }} • {{ s.gstin_or_code }}</td>
+            <td class="text-end tabular-nums">{{ s.batch_count }}</td>
+            <td class="text-end tabular-nums">{{ s.avg_yield_pct }}%</td>
+            <td class="text-end tabular-nums">{{ s.avg_kwh_per_kg }}</td>
+            <td class="text-end font-mono-pt">{{ s.z_score }}</td>
+            <td>
+              <span class="pt-pill {% if s.risk_score >= 65 %}pt-pill-danger{% elif s.risk_score >= 30 %}pt-pill-warning{% else %}pt-pill-success{% endif %}">
+                {{ s.risk_score }}/100 ({{ s.status_band }})
+              </span>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- Unified audit_flags Table -->
+<section class="mb-4">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <h2 class="font-headline fw-semibold fs-5 mb-0">Structured Audit Flags (<code>audit_flags</code>)</h2>
+    <span class="pt-pill pt-pill-warning">{{ open_flags_count }} Unresolved</span>
+  </div>
+  <div class="pt-card overflow-hidden">
+    <div class="table-responsive">
+      <table class="table pt-table table-hover mb-0">
+        <thead>
+          <tr>
+            <th>Flag Type</th>
+            <th>Batch / Facility</th>
+            <th>Details</th>
+            <th>Risk</th>
+            <th class="text-end">Auditor Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for fl in audit_flags %}
+          <tr>
+            <td><span class="pt-pill pt-pill-danger font-mono-pt">{{ fl.flag_type }}</span></td>
+            <td class="font-mono-pt small">{{ fl.batch_code or 'FACILITY' }}<div class="text-secondary">{{ fl.facility_name or '' }}</div></td>
+            <td>{{ fl.details }}</td>
+            <td class="font-mono-pt fw-bold text-nowrap">{{ fl.risk_score }}/100</td>
+            <td class="text-end">
+              {% if fl.resolved_by_auditor %}
+                <span class="pt-pill pt-pill-success">RESOLVED</span>
+              {% else %}
+                <form method="POST" action="{{ url_for('command_center') }}" data-loading-label="Resolving...">
+                  <input type="hidden" name="action" value="resolve_flag" />
+                  <input type="hidden" name="tab" value="overview" />
+                  <input type="hidden" name="flag_id" value="{{ fl.flag_id }}" />
+                  <button type="submit" class="btn btn-sm btn-outline-success text-nowrap">Resolve Flag</button>
+                </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- Fraud & Anomaly Alerts Ledger -->
+<section>
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <h2 class="font-headline fw-semibold fs-5 mb-0">Immutable Fraud &amp; Anomaly Ledger Alerts</h2>
+    <span class="pt-pill pt-pill-danger">{{ fraud_alerts|length }} Logged</span>
+  </div>
+  <div class="pt-card overflow-hidden">
+    <div class="table-responsive">
+      <table class="table pt-table mb-0">
+        <thead>
+          <tr>
+            <th>Alert ID</th>
+            <th>Violation Details</th>
+            <th>Ledger Enforcement</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for alert in fraud_alerts %}
+          <tr class="pt-alert-row">
+            <td class="font-mono-pt fw-bold text-nowrap">ALT-{{ 408 + loop.revindex }}</td>
+            <td class="fw-bold">{{ alert.payload_summary }}</td>
+            <td><span class="badge rounded-pill bg-danger text-white px-3 py-2">{{ alert.enforcement }}</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+{% else %}
+<!-- Admin Governance & Queues -->
+<div class="d-flex flex-column gap-4">
+  <section class="pt-primary-panel rounded-3 p-3 p-sm-4 d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3">
+    <div class="d-flex align-items-center gap-3">
+      <span class="material-symbols-outlined fs-2 flex-shrink-0" style="color: var(--pt-inverse-primary);">gavel</span>
+      <div>
+        <h1 class="font-headline fw-bold fs-5 text-white mb-1">Admin Governance, Contra Reversals &amp; Hardware Security</h1>
+        <p class="mb-0 small" style="color: #DBE5DE;">
+          KYB onboarding, frozen transit disputes, dual sign-off contra reversals, TTL expiry overrides, and IoT key rotation.
+        </p>
+      </div>
+    </div>
+    <span class="pt-pill align-self-start align-self-lg-center" style="background-color: var(--pt-tertiary-container); color: var(--pt-on-tertiary-container);">
+      APPEND-ONLY GOVERNANCE
+    </span>
+  </section>
+
+  <!-- 1. Dual Sign-Off Contra Reversal Queue -->
+  <section class="pt-card p-3 p-sm-4">
+    <div class="pt-card-header-line pb-2 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div>
+        <h2 class="font-headline fw-semibold fs-5 mb-0">1. Dual Sign-Off Contra Reversals (<code>VOIDED_BY_CONTRA</code>)</h2>
+        <div class="text-secondary small">Correct honest typos in an append-only database without <code>UPDATE</code>/<code>DELETE</code> of historical weights.</div>
+      </div>
+      <span class="pt-pill pt-pill-warning">{{ contra_requests|length }} Pending Co-Sign</span>
+    </div>
+    {% if contra_requests %}
+      {% for cr in contra_requests %}
+      <form method="POST" action="{{ url_for('command_center') }}" data-loading-label="Signing..." class="pt-surface-low rounded p-3 mb-2 d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2">
+        <input type="hidden" name="action" value="approve_contra" />
+        <input type="hidden" name="batch_db_id" value="{{ cr.id }}" />
+        <div class="min-w-0">
+          <span class="font-mono-pt fw-bold">{{ cr.batch_code }}</span> ({{ "{:,.1f}".format(cr.dispatched_kg) }} kg) • Requested by {{ cr.contra_requested_by }}
+          <div class="small text-secondary text-break">Reason: {{ cr.contra_reason }}</div>
+        </div>
+        <div class="d-flex flex-column flex-sm-row gap-2 flex-shrink-0">
+          <input type="text" name="auditor_reason" placeholder="Auditor co-sign note..." class="form-control form-control-sm" required />
+          <button type="submit" class="btn btn-sm btn-pt-success text-nowrap">Co-Sign Contra Row</button>
+        </div>
+      </form>
+      {% endfor %}
+    {% else %}
+      <div class="small text-secondary mb-2">No pending contra reversal requests.</div>
+    {% endif %}
+    {% if contra_history %}
+      <div class="small fw-bold mt-2">Recent Signed Contra Rows:</div>
+      {% for ch in contra_history %}
+        <div class="font-mono-pt small text-secondary text-break">{{ ch.batch_code }} • {{ "{:,.1f}".format(ch.dispatched_kg) }} kg • Voids #{{ ch.voids_batch_id }} • {{ ch.contra_reason }}</div>
+      {% endfor %}
+    {% endif %}
+  </section>
+
+  <!-- 2. Automated State TTL Expired Batches (AUDIT_HOLD) -->
+  <section class="pt-card p-3 p-sm-4">
+    <div class="pt-card-header-line pb-2 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div>
+        <h2 class="font-headline fw-semibold fs-5 mb-0">2. State TTL Expiry Queue (14d RAW / 30d INTERMEDIATE)</h2>
+        <div class="text-secondary small">Batches exceeding processing deadlines are auto-locked into <code>AUDIT_HOLD</code> to block year-end backfilling.</div>
+      </div>
+      <span class="pt-pill pt-pill-danger">{{ ttl_hold_batches|length }} Locked</span>
+    </div>
+    {% if ttl_hold_batches %}
+      {% for tb in ttl_hold_batches %}
+      <form method="POST" action="{{ url_for('command_center') }}" data-loading-label="Extending..." class="pt-surface-low rounded p-3 mb-2 d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2">
+        <input type="hidden" name="action" value="release_ttl_hold" />
+        <input type="hidden" name="batch_db_id" value="{{ tb.id }}" />
+        <div class="min-w-0">
+          <span class="font-mono-pt fw-bold">{{ tb.batch_code }}</span> ({{ tb.stage }} • {{ "{:,.0f}".format(tb.dispatched_kg) }} kg)
+          <div class="small text-danger font-mono-pt">Expired: {{ tb.expires_at }}</div>
+        </div>
+        <div class="d-flex flex-column flex-sm-row gap-2 flex-shrink-0">
+          <input type="text" name="ttl_reason" placeholder="Audit inspection note..." class="form-control form-control-sm" required />
+          <button type="submit" class="btn btn-sm btn-pt-secondary text-nowrap">Grant 7d Extension</button>
+        </div>
+      </form>
+      {% endfor %}
+    {% else %}
+      <div class="small text-secondary">All active batches are within TTL compliance windows.</div>
+    {% endif %}
+  </section>
+
+  <!-- 3. Edge Hardware Security & Key Rotation Console -->
+  <section class="pt-card p-3 p-sm-4">
+    <div class="pt-card-header-line pb-2 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div>
+        <h2 class="font-headline fw-semibold fs-5 mb-0">3. Edge Hardware Security, Tamper Alerts &amp; Key Rotation</h2>
+        <div class="text-secondary small">Monitor Raspberry Pi/ESP32 gateways; tamper-switch alerts immediately revoke ingestion until keys are rotated.</div>
+      </div>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm pt-table mb-0">
+        <thead>
+          <tr>
+            <th>Device ID</th>
+            <th>Facility</th>
+            <th>Key Ver</th>
+            <th>Status</th>
+            <th class="text-end">Controls</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for dev in iot_devices %}
+          <tr>
+            <td class="font-mono-pt fw-bold text-nowrap">{{ dev.device_id }}</td>
+            <td>{{ dev.facility_name }}</td>
+            <td class="font-mono-pt">v{{ dev.device_key_version }}</td>
+            <td>
+              <span class="pt-pill {% if dev.device_status == 'ACTIVE' %}pt-pill-success{% else %}pt-pill-danger{% endif %}">
+                {{ dev.device_status }}
+              </span>
+            </td>
+            <td class="text-end">
+              <div class="d-inline-flex flex-wrap justify-content-end gap-1">
+                <form method="POST" action="{{ url_for('command_center') }}" data-loading-label="Alerting...">
+                  <input type="hidden" name="action" value="tamper_device" />
+                  <input type="hidden" name="device_id" value="{{ dev.device_id }}" />
+                  <button type="submit" class="btn btn-sm btn-outline-danger py-0 text-nowrap">Tamper Alert</button>
+                </form>
+                <form method="POST" action="{{ url_for('command_center') }}" data-loading-label="Rotating...">
+                  <input type="hidden" name="action" value="rotate_device_key" />
+                  <input type="hidden" name="device_id" value="{{ dev.device_id }}" />
+                  <button type="submit" class="btn btn-sm btn-pt-success py-0 text-nowrap">Rotate Key</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 4. KYB Queue -->
+  <section>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <h2 class="font-headline fw-semibold fs-5 mb-0">4. Facility KYB &amp; MCA/PIBO Verification Queue</h2>
+      <span class="pt-pill pt-pill-neutral tabular-nums">{{ pending_kyb_count }} Awaiting</span>
+    </div>
+    <div class="pt-card overflow-hidden">
+      <div class="table-responsive">
+        <table class="table pt-table table-hover mb-0">
+          <thead>
+            <tr>
+              <th>Facility</th>
+              <th>Role</th>
+              <th>GSTIN / CIN</th>
+              <th>Status</th>
+              <th class="text-end">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for fac in kyb_facilities %}
+            <tr>
+              <td><div class="fw-bold">{{ fac.facility_name }}</div><div class="font-mono-pt text-secondary small">{{ fac.kyb_id }}</div></td>
+              <td>{{ fac.role_label }}</td>
+              <td class="font-mono-pt small">{{ fac.gstin_or_code }}<div class="text-secondary">{{ fac.cin_number or '' }}</div></td>
+              <td><span class="pt-pill {% if fac.kyb_status == 'VERIFIED' %}pt-pill-success{% elif fac.kyb_status == 'SUSPENDED' %}pt-pill-danger{% else %}pt-pill-warning{% endif %}">{{ fac.kyb_status }}</span></td>
+              <td class="text-end">
+                <div class="d-inline-flex flex-wrap justify-content-end gap-2">
+                  <form method="POST" action="{{ url_for('command_center') }}" data-loading-label="Approving...">
+                    <input type="hidden" name="action" value="kyb_decision" />
+                    <input type="hidden" name="kyb_id" value="{{ fac.kyb_id }}" />
+                    <input type="hidden" name="next_status" value="VERIFIED" />
+                    <button type="submit" class="btn btn-sm btn-pt-success" {% if fac.kyb_status == 'VERIFIED' %}disabled{% endif %}>Approve</button>
+                  </form>
+                  <form method="POST" action="{{ url_for('command_center') }}" data-loading-label="Suspending...">
+                    <input type="hidden" name="action" value="kyb_decision" />
+                    <input type="hidden" name="kyb_id" value="{{ fac.kyb_id }}" />
+                    <input type="hidden" name="next_status" value="SUSPENDED" />
+                    <button type="submit" class="btn btn-sm btn-outline-danger" {% if fac.kyb_status == 'SUSPENDED' %}disabled{% endif %}>Suspend</button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. Frozen Transit Dispute Arbitration -->
+  <section>
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <h2 class="font-headline fw-semibold fs-5 mb-0">5. Frozen Transit Dispute Arbitration (&gt;2% Variance)</h2>
+      <span class="pt-pill pt-pill-danger tabular-nums">{{ active_disputes_count }} Disputed</span>
+    </div>
+    <div class="d-flex flex-column gap-3">
+      {% for d in transit_disputes %}
+      <div class="pt-card p-3 p-sm-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pb-2 mb-3 border-bottom">
+          <div class="min-w-0">
+            <div class="fw-bold text-break">{{ d.batch_code }} — {{ d.ward_or_collector }} → {{ d.destination_facility }}</div>
+            <div class="font-mono-pt text-secondary small">Dispatched {{ "{:,.0f}".format(d.dispatched_kg) }} kg vs Gate-In {{ "{:,.0f}".format(d.gate_in_kg or 0) }} kg ({{ d.dispute_note }})</div>
+          </div>
+          <span class="pt-pill {% if d.dispute_status == 'UNFROZEN_OVERRIDE' %}pt-pill-success{% elif d.dispute_status == 'FRAUD_CONFIRMED_LOCKED' %}pt-pill-danger{% else %}pt-pill-warning{% endif %} flex-shrink-0">{{ d.dispute_status }}</span>
+        </div>
+        {% if d.dispute_status == 'DISPUTED' %}
+        <form method="POST" action="{{ url_for('command_center') }}" data-loading-label="Resolving...">
+          <input type="hidden" name="action" value="resolve_dispute" />
+          <input type="hidden" name="batch_db_id" value="{{ d.id }}" />
+          <input type="text" name="resolution_reason" class="form-control mb-2" placeholder="Audit Resolution Reason..." required />
+          <div class="d-flex flex-wrap justify-content-end gap-2">
+            <button type="submit" name="decision" value="FRAUD_CONFIRMED_LOCKED" class="btn btn-sm btn-outline-danger">Confirm Fraud</button>
+            <button type="submit" name="decision" value="UNFROZEN_OVERRIDE" class="btn btn-sm btn-pt-success">Approve Variance &amp; Unfreeze</button>
+          </div>
+        </form>
+        {% else %}
+        <div class="small"><strong>Resolution:</strong> {{ d.dispute_reason }}</div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <!-- 6. Dynamic CPCB Physics & Threshold Rules Panel -->
+  <section class="pt-card p-3 p-sm-4">
+    <h2 class="font-headline fw-semibold fs-5 mb-3">6. Dynamic CPCB Physics &amp; 2026 PWM Threshold Rules</h2>
+    <form method="POST" action="{{ url_for('command_center') }}" data-loading-label="Saving Rules...">
+      <input type="hidden" name="action" value="update_rules" />
+      <div class="row g-3 mb-3">
+        <div class="col-6 col-md-4 col-lg-3"><label class="form-label fw-bold small mb-1">Transit Tolerance (±%)</label><input type="number" step="0.1" name="tolerance_pct" value="{{ '%.1f'|format(rules.transit_moisture_tolerance_pct) }}" class="form-control font-mono-pt" required /></div>
+        <div class="col-6 col-md-4 col-lg-3"><label class="form-label fw-bold small mb-1">Energy Ratio (kWh/kg)</label><input type="number" step="0.05" name="energy_ratio" value="{{ '%.2f'|format(rules.extrusion_energy_ratio_kwh_per_kg) }}" class="form-control font-mono-pt" required /></div>
+        <div class="col-6 col-md-4 col-lg-3"><label class="form-label fw-bold small mb-1">MRF Reject Proof (%)</label><input type="number" step="0.5" name="reject_threshold_pct" value="{{ '%.1f'|format(rules.mrf_reject_landfill_threshold_pct) }}" class="form-control font-mono-pt" required /></div>
+        <div class="col-6 col-md-4 col-lg-3"><label class="form-label fw-bold small mb-1">Micro-Cash Cap (kg)</label><input type="number" step="1" name="micro_cash_cap_kg" value="{{ rules.micro_cash_cap_kg }}" class="form-control font-mono-pt" required /></div>
+        <div class="col-6 col-md-4 col-lg-3"><label class="form-label fw-bold small mb-1">Wash Min Shrink (%)</label><input type="number" step="0.1" name="wash_min_shrinkage_pct" value="{{ '%.1f'|format(rules.wash_min_shrinkage_pct) }}" class="form-control font-mono-pt" required /></div>
+        <div class="col-6 col-md-4 col-lg-3"><label class="form-label fw-bold small mb-1">Wash Max Shrink (%)</label><input type="number" step="0.1" name="wash_max_shrinkage_pct" value="{{ '%.1f'|format(rules.wash_max_shrinkage_pct) }}" class="form-control font-mono-pt" required /></div>
+        <div class="col-6 col-md-4 col-lg-3"><label class="form-label fw-bold small mb-1">Extrusion Min Loss (%)</label><input type="number" step="0.1" name="extrusion_min_loss_pct" value="{{ '%.1f'|format(rules.extrusion_min_loss_pct) }}" class="form-control font-mono-pt" required /></div>
+        <div class="col-6 col-md-4 col-lg-3"><label class="form-label fw-bold small mb-1">Extrusion Max Loss (%)</label><input type="number" step="0.1" name="extrusion_max_loss_pct" value="{{ '%.1f'|format(rules.extrusion_max_loss_pct) }}" class="form-control font-mono-pt" required /></div>
+        <div class="col-12 col-sm-6 col-md-4 col-lg-3"><label class="form-label fw-bold small mb-1">2026 PWM Min Recycled (%)</label><input type="number" step="1" name="min_recycled_content_pct" value="{{ '%.0f'|format(rules.min_recycled_content_pct or 50) }}" class="form-control font-mono-pt" required /></div>
+      </div>
+      <div class="d-flex justify-content-end">
+        <button type="submit" class="btn btn-pt-success w-100 w-sm-auto">Save &amp; Log Rule Update</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- 7. API Keys & Production Stack Status -->
+  <section class="pt-card p-3 p-sm-4">
+    <h2 class="font-headline fw-semibold fs-5 mb-2">7. External API Keys &amp; Production Stack Status</h2>
+    <p class="text-secondary small mb-3">Configure keys in <code>polytrace/.env</code> to switch integrations from Sandbox to Live Production.</p>
+    <div class="table-responsive">
+      <table class="table table-sm pt-table mb-0">
+        <thead>
+          <tr><th>Integration</th><th>Env Variables</th><th>Capability</th><th>Mode</th></tr>
+        </thead>
+        <tbody>
+          {% for ig in integrations %}
+          <tr>
+            <td class="fw-bold">{{ ig.name }}</td>
+            <td class="font-mono-pt small text-break">{{ ig.env_vars }}</td>
+            <td class="small">{{ ig.items }}</td>
+            <td><span class="pt-pill {% if 'LIVE' in ig.mode or 'CONFIGURED' in ig.mode %}pt-pill-success{% else %}pt-pill-info{% endif %}">{{ ig.mode }}</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Latest SHA-256 Blocks -->
+  <section>
+    <h3 class="font-headline fw-semibold fs-6 mb-2">Latest Append-Only SHA-256 Ledger Blocks</h3>
+    <div class="pt-card overflow-hidden">
+      <div class="table-responsive">
+        <table class="table pt-table table-hover mb-0">
+          <thead><tr><th>Block</th><th>Event</th><th>Summary</th><th>Hash</th></tr></thead>
+          <tbody>
+            {% for blk in latest_blocks %}
+            <tr>
+              <td class="font-mono-pt small text-nowrap">#{{ blk.block_index }}</td>
+              <td class="font-mono-pt small fw-bold text-success text-nowrap">{{ blk.event_type }}</td>
+              <td><span class="font-mono-pt small me-1">{{ blk.batch_ref }}</span> {{ blk.payload_summary }}</td>
+              <td class="font-mono-pt small text-success text-nowrap">{{ blk.block_hash[:14] }}...{{ blk.block_hash[-6:] }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+{% endif %}
+{% endblock %}

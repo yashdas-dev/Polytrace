@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}PolyTrace Public QR Pellet Passport &amp; Verifier{% endblock %}
+{% block content %}
+<div class="mx-auto" style="max-width: 980px;">
+  <div class="mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <a href="{{ url_for('index') }}" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1">
+      <span class="material-symbols-outlined" style="font-size:16px">arrow_back</span>
+      <span>{{ 'Back to Portal' if current_role else 'Sign In to PolyTrace' }}</span>
+    </a>
+    <span class="pt-pill pt-pill-neutral font-mono-pt">Public QR Pellet Verification Endpoint</span>
+  </div>
+
+  <div class="pt-card p-3 p-sm-4">
+    {% if not cert %}
+      <span class="pt-pill pt-pill-danger">Certificate Not Found</span>
+      <h1 class="font-headline fs-3 mt-3">Invalid or unknown EPR certificate</h1>
+    {% else %}
+      <div class="d-flex flex-column flex-md-row justify-content-between align-items-start align-items-md-center gap-3 mb-4 pb-3 border-bottom">
+        <div class="min-w-0">
+          <div class="d-flex flex-wrap gap-2 mb-2">
+            <span class="pt-pill {% if chain_valid %}pt-pill-success{% else %}pt-pill-danger{% endif %}">
+              {{ 'Authentic — SHA-256 Chain Valid' if chain_valid else 'Chain Verification Failed' }}
+            </span>
+            <span class="pt-pill pt-pill-info font-mono-pt">CPCB: {{ cert.cpcb_sync_status }} ({{ cert.cpcb_ack_id or 'SYNCED' }})</span>
+            <span class="pt-pill pt-pill-neutral font-mono-pt">{{ cert.polymer_category }}</span>
+          </div>
+          <h1 class="font-headline fs-3 mt-1 mb-1">Pellet Passport: {{ cert.cert_id }}</h1>
+          <div class="text-secondary">{{ cert.polymer }} • {{ '{:,.1f}'.format(cert.weight_kg) }} kg • {{ cert.status }}</div>
+        </div>
+        <div class="border rounded p-3 text-center bg-white align-self-center align-self-md-auto flex-shrink-0">
+          <div id="passport-qr-box" data-qr-url="{{ request.url }}" class="d-flex justify-content-center mb-2"></div>
+          <div class="font-mono-pt text-secondary" style="font-size:10px;">QR Token: {{ cert.qr_token or cert.cert_id }}</div>
+        </div>
+      </div>
+
+      <div class="row g-3 mb-4">
+        <div class="col-md-4"><div class="border rounded p-3 h-100"><div class="small text-secondary">Facility B</div><div class="fw-bold">{{ cert.facility_b_name }}</div><div class="font-mono-pt small text-secondary mt-1 text-break">IRN: {{ cert.irn or cert.outbound_invoice }}</div></div></div>
+        <div class="col-md-4"><div class="border rounded p-3 h-100"><div class="small text-secondary">PIBO Owner &amp; Escrow</div><div class="fw-bold">{{ cert.pibo_owner }}</div><div class="font-mono-pt small text-success mt-1">Escrow: {{ cert.escrow_status }}</div></div></div>
+        <div class="col-md-4"><div class="border rounded p-3 h-100"><div class="small text-secondary">2026 PWM Lab Purity &amp; Energy</div><div class="fw-bold">{{ '{:,.0f}'.format(cert.kwh_used) }} kWh • {{ cert.minted_at }}</div><div class="font-mono-pt small text-secondary mt-1">{% if fb_batch %}Purity {{ fb_batch.purity_pct or 98.5 }}% • MFI {{ fb_batch.mfi_value or 12.4 }} • Recycled {{ fb_batch.recycled_content_pct or 100 }}%{% else %}Lab Verified{% endif %}</div></div></div>
+      </div>
+
+      <h2 class="font-headline fs-5 mb-2">Immutable Chain-of-Custody Lineage</h2>
+      <div class="d-flex flex-column gap-2">
+        {% for batch in lineage %}
+          <div class="border rounded p-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+              <span class="font-mono-pt fw-bold">{{ batch.batch_code }}</span>
+              <span class="pt-pill pt-pill-neutral py-0 px-2 ms-2 font-mono-pt" style="font-size:10px;">{{ batch.polymer_category }}</span>
+            </div>
+            <span class="font-mono-pt small text-break">{{ batch.stage }} • {{ '{:,.1f}'.format(batch.dispatched_kg) }} kg • {{ batch.polymer }} • {{ batch.status }}</span>
+          </div>
+        {% endfor %}
+      </div>
+      <div class="mt-3 font-mono-pt small text-break">Final SHA-256 Hash: {{ cert.final_hash or cert.chain_root_hash }}</div>
+      <div class="small text-secondary mt-2">Public verification completed {{ verified_at }} • {{ checked_blocks }} append-only blocks verified</div>
+    {% endif %}
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const box = document.getElementById("passport-qr-box");
+  if (box && typeof QRCode !== "undefined") {
+    new QRCode(box, { text: box.getAttribute("data-qr-url"), width: 108, height: 108 });
+  } else if (box) {
+    box.innerHTML = '<span class="material-symbols-outlined fs-1">qr_code_2</span>';
+  }
+});
+</script>
+{% endblock %}

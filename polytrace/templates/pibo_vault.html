@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block title %}PolyTrace — PIBO EPR Compliance &amp; Escrow Wallet{% endblock %}
+
+{% block content %}
+<div class="mb-4">
+  <h1 class="font-headline fw-bold fs-3 mb-1">PIBO EPR Compliance, Escrow Wallet &amp; Credit Retirement Vault</h1>
+  <p class="text-secondary mb-0">
+    Fund Brand Owner Escrow via Razorpay (released automatically on verified pellet minting),
+    verify CPCB National Registry retirement locks, and inspect QR Pellet Passports.
+  </p>
+</div>
+
+<!-- Brand Owner Escrow Wallet & KPI Strip -->
+<section class="row g-3 g-md-4 mb-4">
+  <div class="col-12 col-sm-6 col-xl-3">
+    <div class="pt-card p-3 p-sm-4 h-100">
+      <div class="small fw-bold text-secondary text-uppercase mb-2">Escrow Balance</div>
+      <div class="pt-kpi-number text-success tabular-nums">₹{{ "{:,.0f}".format(wallet.available_inr if wallet else 0) }}</div>
+      <div class="small text-secondary mt-1">Released: ₹{{ "{:,.0f}".format(wallet.released_inr if wallet else 0) }}</div>
+    </div>
+  </div>
+  <div class="col-12 col-sm-6 col-xl-3">
+    <div class="pt-card p-3 p-sm-4 h-100">
+      <div class="small fw-bold text-secondary text-uppercase mb-2">Assigned Tonnage</div>
+      <div class="pt-kpi-number tabular-nums">{{ "{:,.0f}".format(total_assigned_kg) }} kg</div>
+      <div class="small text-secondary mt-1">{{ certs|length }} Active Certificates</div>
+    </div>
+  </div>
+  <div class="col-12 col-sm-6 col-xl-3">
+    <div class="pt-card p-3 p-sm-4 h-100">
+      <div class="small fw-bold text-secondary text-uppercase mb-2">CPCB Retired</div>
+      <div class="pt-kpi-number text-success tabular-nums">{{ redeemed_count }}</div>
+      <div class="small text-secondary mt-1"><code>RETIRED_NATIONAL</code> Lock</div>
+    </div>
+  </div>
+  <div class="col-12 col-sm-6 col-xl-3">
+    <div class="pt-card p-3 p-sm-4 h-100">
+      <div class="small fw-bold text-secondary text-uppercase mb-2">Fund Escrow (Razorpay Sandbox)</div>
+      <form method="POST" action="{{ url_for('pibo_vault') }}" data-loading-label="Depositing..." class="d-flex flex-column gap-2">
+        <input type="hidden" name="action" value="deposit_escrow" />
+        <input type="number" min="1000" step="500" name="deposit_inr" value="50000" class="form-control form-control-sm font-mono-pt" required />
+        <button type="submit" class="btn btn-sm btn-pt-success w-100">Deposit to Escrow</button>
+      </form>
+    </div>
+  </div>
+</section>
+
+<h2 class="font-headline fw-semibold fs-5 mb-3">Assigned Single-Use EPR Certificates &amp; CPCB Sync</h2>
+<div class="pt-card overflow-hidden mb-4">
+  <div class="table-responsive">
+    <table class="table pt-table table-hover mb-0">
+      <thead>
+        <tr>
+          <th>Cert ID</th>
+          <th>Category &amp; Origin</th>
+          <th class="text-end">Weight</th>
+          <th>CPCB Registry Sync</th>
+          <th>Status / Action</th>
+          <th>Escrow &amp; QR</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in certs %}
+        <tr>
+          <td class="font-mono-pt fw-bold text-nowrap">{{ c.cert_id }}</td>
+          <td>
+            <div class="d-flex flex-wrap align-items-center gap-1">
+              <span>{{ c.polymer }}</span>
+              <span class="pt-pill pt-pill-neutral py-0 px-2 font-mono-pt" style="font-size:10px;">{{ c.polymer_category }}</span>
+            </div>
+            <div class="font-mono-pt text-secondary small">Batch {{ c.batch_code }} • {{ c.outbound_invoice }}</div>
+          </td>
+          <td class="text-end tabular-nums text-nowrap">{{ "{:,.0f}".format(c.weight_kg) }} kg</td>
+          <td>
+            <span class="pt-pill {% if c.cpcb_sync_status == 'RETIRED_NATIONAL' %}pt-pill-success{% else %}pt-pill-warning{% endif %}">
+              {{ c.cpcb_sync_status }}
+            </span>
+            {% if c.cpcb_ack_id %}
+            <div class="font-mono-pt text-secondary" style="font-size:11px;">{{ c.cpcb_ack_id }}</div>
+            {% endif %}
+          </td>
+          <td>
+            {% if c.status == 'REDEEMED' %}
+              <span class="pt-pill pt-pill-success">REDEEMED</span>
+            {% else %}
+              <form method="POST" action="{{ url_for('pibo_vault') }}" data-loading-label="Retiring...">
+                <input type="hidden" name="action" value="redeem" />
+                <input type="hidden" name="cert_id" value="{{ c.cert_id }}" />
+                <button type="submit" class="btn btn-sm btn-pt-success d-inline-flex align-items-center gap-1 text-nowrap">
+                  <span class="material-symbols-outlined" style="font-size:15px">task_alt</span>
+                  <span>Redeem &amp; Retire</span>
+                </button>
+              </form>
+            {% endif %}
+          </td>
+          <td>
+            <div class="d-flex flex-column align-items-start gap-1">
+              <span class="pt-pill pt-pill-success" style="font-size:11px;">{{ c.escrow_status or 'RELEASED_ON_MINT' }}</span>
+              <a href="{{ url_for('verify_certificate', cert_id=c.cert_id) }}" class="btn btn-sm btn-outline-secondary py-0 text-nowrap">QR Passport</a>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if escrow_txs %}
+<h2 class="font-headline fw-semibold fs-5 mb-3">Razorpay Escrow Wallet Ledger</h2>
+<div class="pt-card overflow-hidden">
+  <div class="table-responsive">
+    <table class="table table-sm pt-table mb-0">
+      <thead><tr><th>Type</th><th>Order / Payout ID</th><th>Cert</th><th class="text-end">Amount</th><th>Status</th></tr></thead>
+      <tbody>
+        {% for tx in escrow_txs %}
+        <tr>
+          <td class="font-mono-pt small fw-bold">{{ tx.tx_type }}</td>
+          <td class="font-mono-pt small">{{ tx.razorpay_order_id }}</td>
+          <td class="font-mono-pt small">{{ tx.cert_id or '—' }}</td>
+          <td class="text-end tabular-nums text-nowrap">₹{{ "{:,.0f}".format(tx.amount_inr) }}</td>
+          <td><span class="pt-pill pt-pill-success">{{ tx.status }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

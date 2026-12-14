@@ -1,0 +1,300 @@
+{% extends "base.html" %}
+{% block title %}PolyTrace — Final Recycler (Facility B) Minting Portal{% endblock %}
+
+{% block content %}
+<div class="mx-auto" style="max-width: 940px;">
+  {% if active_batch %}
+  <!-- Gate-In Handshake Card -->
+  <div class="pt-card p-3 p-md-4 mb-4">
+    <div class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2 pb-3 mb-3 border-bottom">
+      <div class="d-flex align-items-center gap-3 min-w-0">
+        <span class="rounded p-2 pt-pill-warning flex-shrink-0">
+          <span class="material-symbols-outlined">local_shipping</span>
+        </span>
+        <div class="min-w-0">
+          <div class="small fw-bold text-secondary text-uppercase">Incoming Shipment Awaiting Gate-In Handshake</div>
+          <div class="fw-bold fs-6 tabular-nums">
+            Incoming Batch {{ active_batch.batch_code }} from {{ active_batch.source_label }} (Dispatched: {{ "{:,.1f}".format(active_batch.dispatched_kg) }} kg {{ active_batch.polymer }})
+          </div>
+        </div>
+      </div>
+      <div class="d-flex flex-wrap gap-2 align-items-center">
+        <span class="pt-pill pt-pill-info font-mono-pt">{{ active_batch.polymer_category }}</span>
+        <span class="pt-pill pt-pill-success">±{{ "%.1f"|format(tolerance_pct) }}% Transit Tolerance</span>
+      </div>
+    </div>
+
+    <form method="POST" action="{{ url_for('facility_b') }}" data-loading-label="Verifying..." class="row g-3 align-items-end">
+      <input type="hidden" name="action" value="gate_in" />
+      <input type="hidden" name="batch_code" value="{{ active_batch.batch_code }}" />
+      <div class="col-12 col-sm-5">
+        <label class="form-label fw-bold small mb-1" for="fb-gate-in-kg">Actual Gate-In Weight (kg)</label>
+        <div class="input-group">
+          <input type="number" step="0.1" id="fb-gate-in-kg" name="gate_in_kg" value="{{ active_batch.gate_in_kg or active_batch.dispatched_kg }}" class="form-control font-mono-pt tabular-nums" />
+          <span class="input-group-text">kg</span>
+        </div>
+      </div>
+      <div class="col-12 col-sm-3">
+        <label class="form-label fw-bold small mb-1" for="fb-gate-tare">Tare Reject (kg)</label>
+        <input type="number" step="0.1" min="0" id="fb-gate-tare" name="tare_reject_kg" value="{{ active_batch.tare_reject_kg or 8 }}" class="form-control font-mono-pt" />
+      </div>
+      <div class="col-12 col-sm-4">
+        <button type="submit" class="btn btn-pt-success w-100 py-2 d-inline-flex align-items-center justify-content-center gap-1" {% if active_batch.minted_cert_id %}disabled{% endif %}>
+          <span class="material-symbols-outlined" style="font-size:18px">how_to_reg</span>
+          <span>{{ 'Receipt Confirmed' if active_batch.gate_in_confirmed else 'Confirm Receipt' }}</span>
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Incoming Flakes Summary -->
+  <div class="pt-card p-3 p-sm-4 mb-4 d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3">
+    <div class="d-flex align-items-start gap-3 min-w-0">
+      <span class="rounded p-3 pt-pill-success flex-shrink-0">
+        <span class="material-symbols-outlined fs-4">grain</span>
+      </span>
+      <div class="min-w-0">
+        <div class="small fw-bold text-secondary text-uppercase">Incoming Verified Feedstock</div>
+        <h1 class="font-headline fw-bold fs-4 mb-1 tabular-nums">
+          Batch {{ active_batch.batch_code }}: {{ "{:,.1f}".format(active_batch.dispatched_kg) }} kg {{ active_batch.polymer }}
+        </h1>
+        <div class="font-mono-pt text-secondary small text-break">
+          From: {{ active_batch.source_label }} • {{ active_batch.gst_invoice }} • {{ active_batch.eway_bill }}
+          {% if active_batch.expires_at %} • TTL: {{ active_batch.expires_at[:10] }}{% endif %}
+        </div>
+      </div>
+    </div>
+
+    <div class="d-flex flex-column align-items-md-end gap-2 flex-shrink-0">
+      <span class="pt-pill pt-pill-success">
+        <span class="material-symbols-outlined" style="font-size:15px">handshake</span>
+        <span>
+          {% if active_batch.minted_cert_id %}
+            Minted &amp; Locked ({{ active_batch.minted_cert_id }})
+          {% elif active_batch.gate_in_confirmed %}
+            Receipt Handshake Confirmed
+          {% else %}
+            Awaiting Handshake
+          {% endif %}
+        </span>
+      </span>
+      {% if fb_batches|length > 1 %}
+      <form method="GET" action="{{ url_for('facility_b') }}">
+        <select name="batch" class="form-select form-select-sm font-mono-pt" onchange="this.form.submit()">
+          {% for b in fb_batches %}
+          <option value="{{ b.batch_code }}" {% if b.batch_code == active_batch.batch_code %}selected{% endif %}>
+            {{ b.batch_code }} ({{ "{:,.0f}".format(b.dispatched_kg) }} kg · {{ b.polymer_category }})
+          </option>
+          {% endfor %}
+        </select>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Extrusion Output, Lab Purity & QR Pellet Passport Minting Form -->
+  {% set input_ref = active_batch.gate_in_kg if active_batch.gate_in_confirmed and active_batch.gate_in_kg else active_batch.dispatched_kg %}
+  {% set default_pellets = active_batch.output_kg if active_batch.output_kg is not none else (input_ref * 0.9615)|round|int %}
+  {% set melting_loss_pct = ((input_ref - default_pellets) / input_ref * 100) if input_ref > 0 else 0 %}
+  {% set req_kwh = ((default_pellets * energy_ratio)|round(0, 'ceil'))|int %}
+
+  <div class="pt-card p-3 p-sm-4">
+    <div class="pt-card-header-line pb-3 mb-4 d-flex justify-content-between align-items-start flex-wrap gap-2">
+      <div>
+        <h2 class="font-headline fw-semibold fs-5 mb-1">Pellet Extrusion, 2026 PWM Lab Purity &amp; CPCB Registry Minting</h2>
+        <p class="text-secondary mb-0">
+          Verifies extrusion kWh, lab MFI &amp; recycled content %, UBO non-self-dealing, and syncs directly to CPCB National Registry.
+        </p>
+      </div>
+      {% if active_batch.state != 'VOIDED_BY_CONTRA' and not active_batch.contra_requested_by and not active_batch.minted_cert_id %}
+      <form method="POST" action="{{ url_for('facility_b') }}" data-loading-label="Requesting..." class="d-flex flex-wrap gap-2">
+        <input type="hidden" name="action" value="request_contra" />
+        <input type="hidden" name="batch_code" value="{{ active_batch.batch_code }}" />
+        <input type="text" name="contra_reason" placeholder="Typo? Contra reason..." class="form-control form-control-sm" style="min-width:150px;max-width:200px" required />
+        <button type="submit" class="btn btn-sm btn-outline-secondary text-nowrap">Request Contra</button>
+      </form>
+      {% elif active_batch.contra_requested_by %}
+      <span class="pt-pill pt-pill-warning">Contra Pending Auditor</span>
+      {% endif %}
+    </div>
+
+    <form
+      id="facility-b-mint-form"
+      data-flakes-kg="{{ input_ref }}"
+      data-kwh-budget="{{ kwh_budget }}"
+      data-energy-ratio="{{ energy_ratio }}"
+      data-extrusion-min="{{ extrusion_min_loss_pct }}"
+      data-extrusion-max="{{ extrusion_max_loss_pct }}"
+      data-loading-label="Minting &amp; Syncing CPCB..."
+      method="POST"
+      action="{{ url_for('facility_b') }}"
+      enctype="multipart/form-data"
+      class="d-flex flex-column gap-4"
+    >
+      <input type="hidden" name="action" value="mint" />
+      <input type="hidden" name="batch_code" value="{{ active_batch.batch_code }}" />
+      <input type="hidden" name="iot_device_id" value="{{ iot_device.device_id if iot_device else 'DEV-FB-01' }}" />
+      <input type="hidden" id="fb-iot-payload" name="iot_payload" value="" />
+
+      <div>
+        <h3 class="fs-6 fw-bold border-bottom pb-2 mb-3">1. Extrusion Output, Tare &amp; IoT Power Meter Check</h3>
+        <div class="row g-3 align-items-end mb-3">
+          <div class="col-12 col-sm-6 col-md-4">
+            <label class="form-label fw-bold small mb-1" for="fb-pellets-input">Manufactured Recycled Pellets</label>
+            <div class="input-group">
+              <input type="number" step="0.1" min="0" id="fb-pellets-input" name="pellets_output_kg" value="{{ default_pellets }}" class="form-control font-mono-pt tabular-nums" required />
+              <span class="input-group-text">kg</span>
+            </div>
+          </div>
+          <div class="col-6 col-sm-6 col-md-3">
+            <label class="form-label fw-bold small mb-1" for="fb-tare-reject-input">Tare Reject (kg)</label>
+            <input type="number" step="0.1" min="0" id="fb-tare-reject-input" name="tare_reject_kg" value="{{ active_batch.tare_reject_kg or 8 }}" class="form-control font-mono-pt" />
+          </div>
+          <div class="col-6 col-sm-12 col-md-5">
+            <label class="form-label fw-bold small mb-1">Locked EPR Polymer Category</label>
+            <select name="polymer_category" class="form-select font-mono-pt">
+              <option value="CAT_1_RIGID" {% if active_batch.polymer_category == 'CAT_1_RIGID' %}selected{% endif %}>CAT_1_RIGID</option>
+              <option value="CAT_2_FLEX" {% if active_batch.polymer_category == 'CAT_2_FLEX' %}selected{% endif %}>CAT_2_FLEX</option>
+              <option value="CAT_3_MLP" {% if active_batch.polymer_category == 'CAT_3_MLP' %}selected{% endif %}>CAT_3_MLP</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="d-flex flex-wrap gap-2 mb-3">
+          <span id="fb-loss-badge" class="pt-pill {% if melting_loss_pct >= extrusion_min_loss_pct and melting_loss_pct <= extrusion_max_loss_pct %}pt-pill-success{% else %}pt-pill-danger{% endif %}">
+            {% if melting_loss_pct >= extrusion_min_loss_pct and melting_loss_pct <= extrusion_max_loss_pct %}ISO 15270 / CE Delft Loss{% else %}Extrusion Loss Out of Band{% endif %}: {{ "%.1f"|format(melting_loss_pct) }}%
+          </span>
+          <span id="fb-kwh-badge" class="pt-pill {% if req_kwh <= kwh_budget %}pt-pill-success{% else %}pt-pill-danger{% endif %}">
+            {{ req_kwh }} kWh Required — {{ 'Verified' if req_kwh <= kwh_budget else 'Exceeds Budget' }}
+          </span>
+        </div>
+
+        <div class="row g-2 align-items-end">
+          <div class="col-12 col-sm-6 col-lg-4">
+            <label class="form-label fw-bold small mb-1">Smart Meter Budget</label>
+            <input type="text" readonly class="form-control form-control-sm font-mono-pt bg-light" value="MSEDCL • {{ '{:,.0f}'.format(kwh_budget) }} kWh avail" />
+          </div>
+          <div class="col-12 col-sm-6 col-lg-3">
+            <label class="form-label fw-bold small mb-1">IoT UTC Timestamp</label>
+            <input type="text" id="fb-iot-ts" name="iot_timestamp" placeholder="UTC Timestamp" class="form-control form-control-sm font-mono-pt" />
+          </div>
+          <div class="col-12 col-sm-8 col-lg-3">
+            <label class="form-label fw-bold small mb-1">Meter HMAC-SHA256</label>
+            <input type="text" id="fb-iot-sig" name="iot_signature" placeholder="Optional or Sign Meter" class="form-control form-control-sm font-mono-pt" />
+          </div>
+          <div class="col-12 col-sm-4 col-lg-2">
+            <button type="button" class="btn btn-sm btn-outline-success w-100 iot-sign-btn" data-device="DEV-FB-01" data-weight-src="#fb-pellets-input" data-kwh-ratio="{{ energy_ratio }}" data-ts-target="#fb-iot-ts" data-sig-target="#fb-iot-sig" data-payload-target="#fb-iot-payload">
+              Sign Meter
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <h3 class="fs-6 fw-bold border-bottom pb-2 mb-3">2. 2026 PWM Lab Purity / MFI / Virgin-Dilution Guard</h3>
+        <div class="row g-3 mb-3">
+          <div class="col-12 col-sm-4">
+            <label class="form-label fw-bold small mb-1">Melt Flow Index (MFI g/10 min)</label>
+            <input type="number" step="0.1" name="mfi_value" value="{{ active_batch.mfi_value or 12.4 }}" class="form-control font-mono-pt" required />
+          </div>
+          <div class="col-6 col-sm-4">
+            <label class="form-label fw-bold small mb-1">FTIR Polymer Purity (%)</label>
+            <input type="number" step="0.1" name="purity_pct" value="{{ active_batch.purity_pct or 98.5 }}" class="form-control font-mono-pt" required />
+          </div>
+          <div class="col-6 col-sm-4">
+            <label class="form-label fw-bold small mb-1">Recycled Content % (Min {{ "%.0f"|format(min_recycled_content_pct) }}%)</label>
+            <input type="number" step="0.1" name="recycled_content_pct" value="{{ active_batch.recycled_content_pct or 100 }}" class="form-control font-mono-pt" required />
+          </div>
+        </div>
+        <label class="pt-dropzone d-flex flex-column align-items-center justify-content-center p-3 text-center w-100">
+          <span class="material-symbols-outlined text-success fs-3 mb-1">science</span>
+          <span id="fb-lab-label" class="fw-bold">Upload unique Lab Purity / MFI report (Required)</span>
+          <span class="text-secondary small">PDF or image; duplicate SHA-256 hashes are rejected</span>
+          <input type="file" name="lab_purity_report" accept=".pdf,image/*" class="d-none" data-preview-target="fb-lab-label" required />
+        </label>
+      </div>
+
+      <div>
+        <h3 class="fs-6 fw-bold border-bottom pb-2 mb-3">3. Finished Pellet Sale Proof (Invoice + E-Way + IRN)</h3>
+        <div class="row g-2 mb-3">
+          <div class="col-12 col-sm-6 col-lg-3">
+            <label class="form-label fw-bold small mb-1">Buyer GSTIN <span class="text-secondary fw-normal">(Sandbox)</span></label>
+            <input type="text" name="buyer_gstin" value="{{ active_batch.buyer_gstin or '27AADCP5519L1Z8' }}" class="form-control font-mono-pt" required />
+          </div>
+          <div class="col-12 col-sm-6 col-lg-3">
+            <label class="form-label fw-bold small mb-1">Outbound GST Invoice <span class="text-secondary fw-normal">(Sandbox)</span></label>
+            <input type="text" name="outbound_invoice" value="{{ suggested_invoice }}" class="form-control font-mono-pt" required />
+          </div>
+          <div class="col-12 col-sm-6 col-lg-3">
+            <label class="form-label fw-bold small mb-1">E-Way Bill <span class="text-secondary fw-normal">(Sandbox)</span></label>
+            <input type="text" name="outbound_eway_bill" value="{{ suggested_eway }}" class="form-control font-mono-pt" required />
+          </div>
+          <div class="col-12 col-sm-6 col-lg-3">
+            <label class="form-label fw-bold small mb-1">GST e-Invoice IRN <span class="text-secondary fw-normal">(Sandbox)</span></label>
+            <input type="text" name="outbound_irn" value="{{ suggested_irn }}" class="form-control font-mono-pt" required />
+          </div>
+        </div>
+
+        <label class="pt-dropzone d-flex flex-column align-items-center justify-content-center p-3 text-center w-100">
+          <span class="material-symbols-outlined text-success fs-3 mb-1">upload_file</span>
+          <span id="fb-file-label" class="fw-bold">Upload Outbound Sales Invoice PDF &amp; Monthly Electricity Bill</span>
+          <span class="text-secondary small">WORM SHA-256 hashed</span>
+          <input type="file" name="outbound_proof" accept=".pdf,image/*" class="d-none" data-preview-target="fb-file-label" />
+        </label>
+      </div>
+
+      <div>
+        <h3 class="fs-6 fw-bold border-bottom pb-2 mb-3">4. EPR Credit Assignment &amp; UBO Self-Dealing Check</h3>
+        <label class="form-label fw-bold small mb-1" for="pibo-select">Select Obligated Brand Owner (PIBO)</label>
+        <select id="pibo-select" name="pibo_assignee" class="form-select">
+          {% for pc in pibo_choices %}
+          <option value="{{ pc.facility_name }} (GSTIN: {{ pc.gstin }})">
+            {{ pc.facility_name }} (GSTIN: {{ pc.gstin }})
+          </option>
+          {% endfor %}
+        </select>
+        <div class="small text-secondary mt-1">
+          Sandbox Test Case: Selecting &ldquo;Shell Plastics &amp; Beverages Pvt Ltd (Linked UBO)&rdquo; simulates a shared PAN/Director UBO conflict rejection.
+        </div>
+      </div>
+
+      {% if minted_cert %}
+      <div class="rounded p-3 border border-success" style="background-color: var(--pt-success-container); color: var(--pt-on-success-container);">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+          <span class="font-headline fw-bold">Minted QR Pellet Passport: {{ minted_cert.cert_id }} ({{ minted_cert.status }})</span>
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <span class="pt-pill pt-pill-info">CPCB: {{ minted_cert.cpcb_sync_status }} ({{ minted_cert.cpcb_ack_id }})</span>
+            <a href="{{ url_for('verify_certificate', cert_id=minted_cert.cert_id) }}" class="btn btn-sm btn-pt-success">Open QR Passport</a>
+          </div>
+        </div>
+        <div class="font-mono-pt small text-break">SHA-256 Chain Root: {{ minted_cert.chain_root_hash }}</div>
+      </div>
+      {% endif %}
+
+      <div class="pt-3 border-top d-flex justify-content-end">
+        <button
+          type="submit"
+          class="btn px-4 py-2 d-inline-flex align-items-center justify-content-center gap-2 w-100 w-sm-auto {% if active_batch.minted_cert_id or not active_batch.gate_in_confirmed or 'FROZEN' in active_batch.status or active_batch.state == 'AUDIT_HOLD' %}btn-light border text-secondary{% else %}btn-pt-success{% endif %}"
+          {% if active_batch.minted_cert_id or not active_batch.gate_in_confirmed or 'FROZEN' in active_batch.status or active_batch.state == 'AUDIT_HOLD' %}disabled{% endif %}
+        >
+          <span class="material-symbols-outlined" style="font-size:18px">{{ 'lock' if active_batch.minted_cert_id or not active_batch.gate_in_confirmed or 'FROZEN' in active_batch.status else 'verified' }}</span>
+          <span id="fb-mint-btn-label">
+            {% if active_batch.minted_cert_id %}
+              Certificate Locked ({{ active_batch.minted_cert_id }})
+            {% elif not active_batch.gate_in_confirmed %}
+              Confirm Gate-In Receipt Above First
+            {% else %}
+              Mint QR Pellet Passport &amp; Sync CPCB ({{ default_pellets }} kg)
+            {% endif %}
+          </span>
+        </button>
+      </div>
+    </form>
+  </div>
+  {% else %}
+  <div class="pt-card p-5 text-center">
+    <p class="font-headline fs-5 mb-0">No washed flake batches awaiting Facility B extrusion.</p>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

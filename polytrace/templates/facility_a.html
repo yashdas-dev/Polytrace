@@ -1,0 +1,266 @@
+{% extends "base.html" %}
+{% block title %}PolyTrace — Pre-Processor (Facility A) Dashboard{% endblock %}
+
+{% block content %}
+<div class="mx-auto" style="max-width: 940px;">
+  {% if active_batch %}
+  <!-- Gate-In Handshake Card -->
+  <div class="pt-card p-3 p-md-4 mb-4">
+    <div class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2 pb-3 mb-3 border-bottom">
+      <div class="d-flex align-items-center gap-3 min-w-0">
+        <span class="rounded p-2 pt-pill-warning flex-shrink-0">
+          <span class="material-symbols-outlined">local_shipping</span>
+        </span>
+        <div class="min-w-0">
+          <div class="small fw-bold text-secondary text-uppercase">Incoming Shipment Awaiting Gate-In Handshake</div>
+          <div class="fw-bold fs-6 tabular-nums">
+            Incoming Batch {{ active_batch.batch_code }} from MRF (Dispatched: {{ "{:,.1f}".format(active_batch.dispatched_kg) }} kg {{ active_batch.polymer }})
+          </div>
+        </div>
+      </div>
+      <div class="d-flex flex-wrap gap-2 align-items-center">
+        <span class="pt-pill pt-pill-info font-mono-pt">{{ active_batch.polymer_category }}</span>
+        <span class="pt-pill pt-pill-success">
+          <span class="material-symbols-outlined" style="font-size:15px">check_circle</span>
+          <span>±{{ "%.1f"|format(tolerance_pct) }}% Tolerance</span>
+        </span>
+      </div>
+    </div>
+
+    <form method="POST" action="{{ url_for('facility_a') }}" data-loading-label="Verifying..." class="row g-3 align-items-end">
+      <input type="hidden" name="action" value="gate_in" />
+      <input type="hidden" name="batch_code" value="{{ active_batch.batch_code }}" />
+      <div class="col-12 col-sm-5">
+        <label class="form-label fw-bold small mb-1" for="fa-gate-in-kg">Actual Gate-In Weight (kg)</label>
+        <div class="input-group">
+          <input type="number" step="0.1" id="fa-gate-in-kg" name="gate_in_kg" value="{{ active_batch.gate_in_kg or active_batch.dispatched_kg }}" class="form-control font-mono-pt tabular-nums" />
+          <span class="input-group-text">kg</span>
+        </div>
+      </div>
+      <div class="col-12 col-sm-3">
+        <label class="form-label fw-bold small mb-1" for="fa-gate-tare">Material Tare Reject (kg)</label>
+        <input type="number" step="0.1" min="0" id="fa-gate-tare" name="tare_reject_kg" value="{{ active_batch.tare_reject_kg or 12 }}" class="form-control font-mono-pt" />
+      </div>
+      <div class="col-12 col-sm-4">
+        <button type="submit" class="btn btn-pt-success w-100 py-2 d-inline-flex align-items-center justify-content-center gap-1" {% if active_batch.status == 'TRANSFERRED_TO_FACILITY_B' %}disabled{% endif %}>
+          <span class="material-symbols-outlined" style="font-size:18px">how_to_reg</span>
+          <span>{{ 'Receipt Confirmed' if active_batch.gate_in_confirmed else 'Confirm Receipt' }}</span>
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Incoming Batch Summary & Merge Trigger -->
+  <div class="pt-card p-3 p-sm-4 mb-4 d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3">
+    <div class="d-flex align-items-start gap-3 min-w-0">
+      <span class="rounded p-3 pt-pill-info flex-shrink-0">
+        <span class="material-symbols-outlined fs-4">water_drop</span>
+      </span>
+      <div class="min-w-0">
+        <div class="small fw-bold text-secondary text-uppercase">Incoming MRF Child Batch</div>
+        <h1 class="font-headline fw-bold fs-4 mb-1 tabular-nums">
+          Batch {{ active_batch.batch_code }}: {{ "{:,.1f}".format(active_batch.dispatched_kg) }} kg {{ active_batch.polymer }}
+        </h1>
+        <div class="font-mono-pt text-secondary small text-break">
+          Parent: {{ active_batch.parent_batch_code }} • Locked Lineage: <strong>{{ active_batch.polymer_category }}</strong> •
+          State: {{ active_batch.status }}
+          {% if active_batch.expires_at %} • TTL Expires: {{ active_batch.expires_at[:10] }}{% endif %}
+          {% if active_batch.merged_from %} • Merged: {{ active_batch.merged_from }}{% endif %}
+        </div>
+      </div>
+    </div>
+
+    <div class="d-flex flex-wrap align-items-center gap-2 flex-shrink-0">
+      {% if fa_batches|length > 1 %}
+      <form method="GET" action="{{ url_for('facility_a') }}">
+        <select name="batch" class="form-select form-select-sm font-mono-pt" onchange="this.form.submit()">
+          {% for b in fa_batches %}
+          <option value="{{ b.batch_code }}" {% if b.batch_code == active_batch.batch_code %}selected{% endif %}>
+            {{ b.batch_code }} ({{ "{:,.0f}".format(b.dispatched_kg) }} kg · {{ b.polymer_category }})
+          </option>
+          {% endfor %}
+        </select>
+      </form>
+      {% endif %}
+
+      <button type="button" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" data-bs-toggle="modal" data-bs-target="#mergeBatchModal">
+        <span class="material-symbols-outlined" style="font-size:16px">merge</span>
+        <span>+ Merge Another Batch</span>
+      </button>
+
+      <span class="pt-pill pt-pill-warning">
+        <span class="material-symbols-outlined" style="font-size:14px">lock</span>
+        <span>EPR MINT LOCKED</span>
+      </span>
+    </div>
+  </div>
+
+  <!-- Washing & Shredding Output Form -->
+  <div class="pt-card p-3 p-sm-4 mb-4">
+    <div class="pt-card-header-line pb-3 mb-4 d-flex justify-content-between align-items-start flex-wrap gap-2">
+      <div>
+        <h2 class="font-headline fw-semibold fs-5 mb-1">Washing &amp; Shredding Output Reconciliation</h2>
+        <p class="text-secondary mb-0">
+          Enforces mass conservation (<code>Output + Tare Reject + Moisture Loss &le; Input</code>) and strict polymer category inheritance.
+        </p>
+      </div>
+      {% if active_batch.state != 'VOIDED_BY_CONTRA' and not active_batch.contra_requested_by %}
+      <form method="POST" action="{{ url_for('facility_a') }}" data-loading-label="Requesting..." class="d-flex flex-wrap gap-2">
+        <input type="hidden" name="action" value="request_contra" />
+        <input type="hidden" name="batch_code" value="{{ active_batch.batch_code }}" />
+        <input type="text" name="contra_reason" placeholder="Typo? Contra reason..." class="form-control form-control-sm" style="min-width:150px;max-width:200px" required />
+        <button type="submit" class="btn btn-sm btn-outline-secondary text-nowrap">Request Contra</button>
+      </form>
+      {% elif active_batch.contra_requested_by %}
+      <span class="pt-pill pt-pill-warning">Contra Pending Auditor</span>
+      {% endif %}
+    </div>
+
+    {% set input_ref = active_batch.gate_in_kg if active_batch.gate_in_confirmed and active_batch.gate_in_kg else active_batch.dispatched_kg %}
+    {% set default_flakes = active_batch.output_kg if active_batch.output_kg is not none else (input_ref * 0.87)|round|int %}
+    {% set default_sludge = [0, input_ref - default_flakes]|max %}
+    {% set shrinkage_pct = ((input_ref - default_flakes) / input_ref * 100) if input_ref > 0 else 0 %}
+
+    <form
+      id="facility-a-transfer-form"
+      data-input-kg="{{ input_ref }}"
+      data-wash-min="{{ wash_min_shrinkage_pct }}"
+      data-wash-max="{{ wash_max_shrinkage_pct }}"
+      data-loading-label="Transferring Flakes..."
+      method="POST"
+      action="{{ url_for('facility_a') }}"
+      enctype="multipart/form-data"
+      class="d-flex flex-column gap-4"
+    >
+      <input type="hidden" name="action" value="transfer" />
+      <input type="hidden" name="batch_code" value="{{ active_batch.batch_code }}" />
+
+      <div class="row g-3 align-items-end">
+        <div class="col-md-5">
+          <label class="form-label fw-bold small mb-1" for="fa-flakes-input">Washed &amp; Dried Flakes Output (kg)</label>
+          <div class="input-group">
+            <input type="number" step="0.1" min="0" id="fa-flakes-input" name="flakes_output_kg" value="{{ default_flakes }}" class="form-control font-mono-pt tabular-nums" required />
+            <span class="input-group-text">kg</span>
+          </div>
+          <label class="form-label fw-bold small mt-3 mb-1" for="fa-tare-reject-input">Strapping / Caps / PVC Tare Reject (kg)</label>
+          <input type="number" step="0.1" min="0" id="fa-tare-reject-input" name="tare_reject_kg" value="{{ active_batch.tare_reject_kg or 12 }}" class="form-control font-mono-pt" />
+        </div>
+        <div class="col-md-7 d-flex flex-column gap-2">
+          <div class="d-flex flex-wrap gap-2">
+            <span id="fa-loss-badge" class="pt-pill {% if shrinkage_pct >= wash_min_shrinkage_pct and shrinkage_pct <= wash_max_shrinkage_pct %}pt-pill-success{% else %}pt-pill-danger{% endif %}">
+              {% if shrinkage_pct >= wash_min_shrinkage_pct and shrinkage_pct <= wash_max_shrinkage_pct %}ISO 15270 / APR Wash Band{% else %}Shrinkage Out of Band{% endif %}: {{ "%.1f"|format(shrinkage_pct) }}%
+            </span>
+            <span id="fa-sludge-badge" class="pt-pill pt-pill-neutral">
+              Process Wash Sludge: {{ "{:,.0f}".format(default_sludge) }} kg (Accounted)
+            </span>
+          </div>
+          <div>
+            <label class="form-label fw-bold small mb-1">Inherited EPR Polymer Category (Locked at MRF)</label>
+            <select name="polymer_category" class="form-select form-select-sm font-mono-pt">
+              <option value="CAT_1_RIGID" {% if active_batch.polymer_category == 'CAT_1_RIGID' %}selected{% endif %}>CAT_1_RIGID (PET / HDPE / PP)</option>
+              <option value="CAT_2_FLEX" {% if active_batch.polymer_category == 'CAT_2_FLEX' %}selected{% endif %}>CAT_2_FLEX (LDPE Film)</option>
+              <option value="CAT_3_MLP" {% if active_batch.polymer_category == 'CAT_3_MLP' %}selected{% endif %}>CAT_3_MLP (Multi-Layered Plastic)</option>
+            </select>
+            <div class="text-secondary mt-1" style="font-size:11px;">Attempting to upgrade Cat I to Cat III MLP is blocked by lineage inheritance guard.</div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <label class="form-label fw-bold small mb-1" for="target-fb-select">Select Receiving Final Recycler (Facility B)</label>
+        <select id="target-fb-select" name="target_facility_b" class="form-select">
+          <option>EcoPlast Granules Pvt Ltd (GSTIN: 27AABCE1234F1Z5)</option>
+          <option>Bharat Circular Extrusions Ltd (GSTIN: 30AABCB9812K1Z9)</option>
+          <option>Sahyadri rPET Pellets LLP (GSTIN: 27AADCS4410R1Z2)</option>
+        </select>
+      </div>
+
+      <div class="row g-3">
+        <div class="col-12 col-sm-6 col-md-4">
+          <label class="form-label fw-bold small mb-1">GST Invoice Number <span class="text-secondary fw-normal">(Sandbox)</span></label>
+          <input type="text" name="gst_invoice" value="{{ active_batch.gst_invoice or suggested_invoice }}" class="form-control font-mono-pt" required />
+        </div>
+        <div class="col-6 col-sm-6 col-md-4">
+          <label class="form-label fw-bold small mb-1">Invoice Date</label>
+          <input type="date" name="invoice_date" value="{{ active_batch.invoice_date or '2026-12-11' }}" class="form-control font-mono-pt" required />
+        </div>
+        <div class="col-6 col-sm-12 col-md-4">
+          <label class="form-label fw-bold small mb-1">E-Way Bill Number <span class="text-secondary fw-normal">(Sandbox)</span></label>
+          <input type="text" name="eway_bill" value="{{ active_batch.eway_bill or suggested_eway }}" class="form-control font-mono-pt" required />
+        </div>
+      </div>
+
+      <div>
+        <div class="form-label fw-bold small mb-1">GST Invoice PDF &amp; Outbound Weighbridge Photo</div>
+        <label class="pt-dropzone d-flex flex-column align-items-center justify-content-center p-4 text-center w-100">
+          <span class="material-symbols-outlined text-success fs-3 mb-1">upload_file</span>
+          <span id="fa-file-label" class="fw-bold">Upload GST Invoice PDF &amp; Outbound Weighbridge Photo</span>
+          <span class="text-secondary small">Signed B2B tax invoice (PDF) and loaded truck weighbridge slip (WORM SHA-256)</span>
+          <input type="file" name="gst_proof_file" accept=".pdf,image/*" class="d-none" data-preview-target="fa-file-label" />
+        </label>
+      </div>
+
+      <div class="pt-3 border-top d-flex flex-column flex-md-row justify-content-between align-items-stretch align-items-md-center gap-2">
+        <button type="button" disabled class="btn btn-light border text-secondary d-inline-flex align-items-center justify-content-center gap-2">
+          <span class="material-symbols-outlined" style="font-size:18px">lock</span>
+          <span>Mint EPR Certificate (Locked: Intermediate Material Only)</span>
+        </button>
+
+        <button
+          type="submit"
+          class="btn btn-pt-secondary px-4 py-2 d-inline-flex align-items-center justify-content-center gap-2"
+          {% if active_batch.status == 'TRANSFERRED_TO_FACILITY_B' or not active_batch.gate_in_confirmed or 'FROZEN' in active_batch.status or active_batch.state == 'AUDIT_HOLD' %}disabled{% endif %}
+        >
+          <span class="material-symbols-outlined" style="font-size:18px">{{ 'check_circle' if active_batch.status == 'TRANSFERRED_TO_FACILITY_B' else 'handshake' }}</span>
+          <span>
+            {% if active_batch.status == 'TRANSFERRED_TO_FACILITY_B' %}
+              Already Transferred to Facility B
+            {% elif not active_batch.gate_in_confirmed %}
+              Confirm Gate-In Receipt Above First
+            {% else %}
+              Transfer Flakes &amp; Request Buyer Handshake
+            {% endif %}
+          </span>
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Merge Batch Modal -->
+  <div class="modal fade" id="mergeBatchModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title font-headline fw-bold">Merge Compatible {{ active_batch.polymer_category }} Batch</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          {% if not mergeable %}
+            <p class="text-secondary mb-0">No other Gate-In confirmed {{ active_batch.polymer_category }} batches are available to merge into {{ active_batch.batch_code }}.</p>
+          {% else %}
+            <p class="text-secondary">Select a Gate-In confirmed batch to combine into {{ active_batch.batch_code }} ({{ "{:,.0f}".format(active_batch.dispatched_kg) }} kg):</p>
+            <div class="d-flex flex-column gap-2">
+              {% for mb in mergeable %}
+              <form method="POST" action="{{ url_for('facility_a') }}" data-loading-label="Merging...">
+                <input type="hidden" name="action" value="merge" />
+                <input type="hidden" name="batch_code" value="{{ active_batch.batch_code }}" />
+                <input type="hidden" name="merge_batch_code" value="{{ mb.batch_code }}" />
+                <button type="submit" class="btn btn-outline-secondary w-100 d-flex flex-wrap align-items-center justify-content-between gap-2 p-3">
+                  <span class="font-mono-pt fw-bold">{{ mb.batch_code }} · {{ mb.polymer }} ({{ mb.polymer_category }})</span>
+                  <span class="text-success fw-bold">+{{ "{:,.0f}".format(mb.dispatched_kg) }} kg</span>
+                </button>
+              </form>
+              {% endfor %}
+            </div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+  {% else %}
+  <div class="pt-card p-5 text-center">
+    <p class="font-headline fs-5 mb-0">No incoming MRF batches queued for Pre-Processor Facility A.</p>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

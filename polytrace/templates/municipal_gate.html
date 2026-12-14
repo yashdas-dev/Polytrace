@@ -1,0 +1,313 @@
+{% extends "base.html" %}
+{% block title %}PolyTrace — Municipal Sanitation Entry Gate{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-column flex-lg-row align-items-lg-center justify-content-between gap-3 mb-4">
+  <div>
+    <h1 class="font-headline fw-bold fs-3 mb-1">Waste Intake, Weighbridge CV &amp; Route Geofence</h1>
+    <p class="text-secondary mb-0">
+      2-pass weighbridge verification, CCTV YOLOv8 platform/cab check, HMAC-SHA256 IoT telemetry,
+      geofenced ward validation, and offline edge queue sync.
+    </p>
+  </div>
+
+  <!-- Offline-First Edge Queue Strip -->
+  <div class="pt-card p-2 px-3 d-flex flex-wrap align-items-center gap-2 flex-shrink-0">
+    <span id="edge-mode-pill" class="pt-pill pt-pill-success">ONLINE SYNC</span>
+    <button type="button" id="toggle-offline-btn" class="btn btn-sm btn-outline-secondary">Simulate Offline</button>
+    <span id="offline-queue-count" class="font-mono-pt small fw-bold">0 queued</span>
+    <button type="button" id="sync-offline-btn" class="btn btn-sm btn-pt-success">Sync Edge Queue</button>
+  </div>
+</div>
+
+<div class="row g-4 align-items-start">
+  <!-- Left Registration Form Card -->
+  <div class="col-lg-6">
+    <div class="pt-card p-3 p-sm-4">
+      <div class="pt-card-header-line pb-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <h2 class="font-headline fw-semibold fs-5 mb-0">
+          Dispatch Municipal Plastic Waste ({{ next_batch_code }})
+        </h2>
+        <span class="font-mono-pt text-secondary small">{{ ward_id }}</span>
+      </div>
+
+      <form id="municipal-gate-form" data-edge-mode="municipal" data-loading-label="Dispatching..." method="POST" action="{{ url_for('municipal_gate') }}" enctype="multipart/form-data" class="d-flex flex-column gap-3">
+        <input type="hidden" name="action" value="dispatch" />
+        <div class="row g-2">
+          <div class="col-12 col-sm-6">
+            <label class="form-label fw-bold small mb-1" for="ward-id-input">Ward / Geofence Polygon ID</label>
+            <input type="text" id="ward-id-input" name="ward_id" value="{{ ward_id }}" readonly class="form-control font-mono-pt bg-light text-secondary" />
+          </div>
+          <div class="col-6 col-sm-3">
+            <label class="form-label fw-bold small mb-1" for="mun-gps-lat">GPS Lat</label>
+            <input type="number" id="mun-gps-lat" step="0.0001" name="gps_lat" value="15.5910" class="form-control font-mono-pt" required />
+          </div>
+          <div class="col-6 col-sm-3">
+            <label class="form-label fw-bold small mb-1" for="mun-gps-lng">GPS Lng</label>
+            <input type="number" id="mun-gps-lng" step="0.0001" name="gps_lng" value="73.8120" class="form-control font-mono-pt" required />
+          </div>
+        </div>
+
+        <div class="row g-3">
+          <div class="col-sm-6">
+            <label class="form-label fw-bold small mb-1" for="truck-plate-input">Truck License Plate (Sandbox)</label>
+            <input type="text" id="truck-plate-input" name="truck_plate" value="GA-03-T-4521" class="form-control font-mono-pt mb-2" required />
+            <span class="pt-pill pt-pill-success">
+              <span class="material-symbols-outlined" style="font-size:14px">check_circle</span>
+              <span>Vehicle Max Net: 2,500 kg</span>
+            </span>
+          </div>
+          <div class="col-sm-6">
+            <label class="form-label fw-bold small mb-1" for="bin-scans-input">Ward Bin Scans Total (kg)</label>
+            <input type="number" id="bin-scans-input" step="1" min="0" name="bin_scans_kg" value="1000" class="form-control font-mono-pt mb-2" required />
+            <span class="pt-pill pt-pill-info">Reconciled at MRF (±5% Leakage)</span>
+          </div>
+        </div>
+
+        <!-- 2-Pass Physical Weighbridge, Rain Density & External Kiosk -->
+        <section class="pt-section-divider" aria-label="Physical weighbridge compliance">
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <h2 class="font-headline fw-semibold fs-6 mb-0">2-Pass Weighbridge, External Kiosk &amp; Rain Check</h2>
+            <span class="pt-pill pt-pill-info">Net = (Gross − Tare) × (1 − Moisture%)</span>
+          </div>
+          <div class="row g-2 mb-2">
+            <div class="col-6 col-sm-3">
+              <label class="form-label fw-bold small mb-1" for="weight-kg-input">Pass 1 Gross (kg)</label>
+              <input type="number" step="1" min="1" id="weight-kg-input" name="gross_kg" value="1180" class="form-control font-mono-pt tabular-nums" required />
+            </div>
+            <div class="col-6 col-sm-3">
+              <label class="form-label fw-bold small mb-1" for="mun-tare-input">Pass 2 Tare (kg)</label>
+              <input type="number" step="1" min="0" id="mun-tare-input" name="vehicle_tare_kg" value="180" class="form-control font-mono-pt" required />
+            </div>
+            <div class="col-6 col-sm-3">
+              <label class="form-label fw-bold small mb-1" for="mun-vol-input">Volume (m³)</label>
+              <input type="number" step="0.01" min="0.01" id="mun-vol-input" name="volume_m3" value="4.0" class="form-control font-mono-pt" required />
+            </div>
+            <div class="col-6 col-sm-3">
+              <label class="form-label fw-bold small mb-1" for="mun-moist-input">Moisture (%)</label>
+              <input type="number" step="0.1" min="0" max="100" id="mun-moist-input" name="moisture_pct" value="3.0" class="form-control font-mono-pt" required />
+            </div>
+          </div>
+
+          <div class="row g-2 mb-2">
+            <div class="col-sm-6">
+              <label class="form-label fw-bold small mb-1" for="mun-kiosk-otp">3m External Kiosk OTP <span class="text-secondary fw-normal">(Sandbox)</span></label>
+              <input type="text" id="mun-kiosk-otp" name="kiosk_otp" value="482910" class="form-control font-mono-pt" required />
+            </div>
+            <div class="col-sm-6">
+              <label class="form-label fw-bold small mb-1" for="mun-rfid-tag">Driver RFID Tag <span class="text-secondary fw-normal">(Sandbox)</span></label>
+              <input type="text" id="mun-rfid-tag" name="rfid_tag" value="RFID-DRV-4521" class="form-control font-mono-pt" required />
+            </div>
+          </div>
+
+          <div class="mb-2">
+            <span id="mun-rain-net-badge" class="pt-readout d-block">Rain-Adjusted Net: 1000.0 kg • 250.0 kg/m³</span>
+          </div>
+
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2">
+            <div class="d-flex flex-wrap gap-3">
+              <label class="form-check">
+                <input class="form-check-input" type="checkbox" id="mun-cab-empty" name="cab_empty_ok" checked />
+                <span class="form-check-label small fw-bold">Cab Empty (Pass 1 &amp; 2)</span>
+              </label>
+              <label class="form-check">
+                <input class="form-check-input" type="checkbox" id="mun-platform-clear" name="platform_clear_ok" checked />
+                <span class="form-check-label small fw-bold">Platform Clear (YOLOv8/IR)</span>
+              </label>
+            </div>
+            <button type="button" id="mun-vision-btn" class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1">
+              <span class="material-symbols-outlined" style="font-size:16px">videocam</span>
+              <span>Run CCTV Vision Scan</span>
+            </button>
+          </div>
+          <div id="mun-vision-result" class="small font-mono-pt text-secondary mt-2"></div>
+        </section>
+
+        <!-- Hardware IoT HMAC-SHA256 & Tamper Guard -->
+        <section class="pt-section-divider">
+          <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+            <h2 class="font-headline fw-semibold fs-6 mb-0">Edge IoT Gateway HMAC-SHA256</h2>
+            <span class="pt-pill {% if iot_device and iot_device.device_status != 'ACTIVE' %}pt-pill-danger{% else %}pt-pill-success{% endif %}">
+              {{ iot_device.device_id if iot_device else 'DEV-MUN-14' }} • {{ iot_device.device_status if iot_device else 'ACTIVE' }} (v{{ iot_device.device_key_version if iot_device else 1 }})
+            </span>
+          </div>
+          <div class="row g-2">
+            <input type="hidden" name="iot_device_id" value="{{ iot_device.device_id if iot_device else 'DEV-MUN-14' }}" />
+            <div class="col-sm-5">
+              <input type="text" id="mun-iot-ts" name="iot_timestamp" placeholder="UTC Timestamp (15s window)" class="form-control form-control-sm font-mono-pt" />
+            </div>
+            <div class="col-sm-7">
+              <input type="text" id="mun-iot-sig" name="iot_signature" placeholder="HMAC-SHA256 Signature (optional or Sign)" class="form-control form-control-sm font-mono-pt" />
+            </div>
+            <input type="hidden" id="mun-iot-payload" name="iot_payload" value="" />
+          </div>
+          <div class="d-flex flex-wrap gap-2 mt-2">
+            <button type="button" class="btn btn-sm btn-outline-success iot-sign-btn" data-device="DEV-MUN-14" data-weight-src="#weight-kg-input" data-ts-target="#mun-iot-ts" data-sig-target="#mun-iot-sig" data-payload-target="#mun-iot-payload">
+              Sign Sandbox IoT Packet (15s)
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-danger iot-tamper-btn" data-device="DEV-MUN-14">
+              Simulate Enclosure Tamper
+            </button>
+          </div>
+        </section>
+
+        <div>
+          <label class="form-label fw-bold small mb-1" for="dest-mrf-select">Destination MRF Facility</label>
+          <select id="dest-mrf-select" name="destination_mrf" class="form-select">
+            <option>MRF-01: North Goa Material Recovery Facility</option>
+            <option>MRF-02: Mapusa Central Sorting Hub</option>
+            <option>MRF-03: Saligao Integrated MRF</option>
+          </select>
+        </div>
+
+        <div>
+          <div class="form-label fw-bold small mb-1">Weighbridge &amp; Overhead CCTV Snapshot (WORM SHA-256)</div>
+          <label class="pt-dropzone d-flex flex-column align-items-center justify-content-center p-3 text-center w-100">
+            <span class="material-symbols-outlined text-success fs-3 mb-1">add_a_photo</span>
+            <span id="mun-file-label" class="fw-bold">Upload Weighbridge / CCTV Snapshot</span>
+            <span class="text-secondary small">Stored as &lt;sha256&gt;.ext in WORM storage</span>
+            <input type="file" id="mun-wb-file" name="weighbridge_file" accept="image/*" class="d-none" data-preview-target="mun-file-label" />
+          </label>
+        </div>
+
+        <div class="pt-3 border-top d-flex justify-content-end gap-2">
+          <button type="submit" id="mun-submit-btn" class="btn btn-pt-success px-4 py-2 d-inline-flex align-items-center justify-content-center gap-2 w-100 w-sm-auto">
+            <span class="material-symbols-outlined" style="font-size:18px">local_shipping</span>
+            <span>Dispatch Batch &amp; Request MRF Handshake</span>
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Illegal Dump Hotspot Bounties -->
+    <div class="pt-card p-3 p-sm-4 mt-4">
+      <div class="pt-card-header-line pb-2 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <h2 class="font-headline fw-semibold fs-5 mb-0">Illegal Dump Hotspot Bounties (GPS-Locked)</h2>
+        <span class="pt-pill pt-pill-warning">{{ bounties|length }} Hotspots</span>
+      </div>
+      <form method="POST" action="{{ url_for('municipal_gate') }}" enctype="multipart/form-data" data-loading-label="Posting Bounty..." class="row g-2 mb-3">
+        <input type="hidden" name="action" value="create_bounty" />
+        <input type="hidden" name="bounty_ward_id" value="{{ ward_id }}" />
+        <div class="col-12">
+          <label class="form-label fw-bold small mb-1">Hotspot Location Description</label>
+          <input type="text" name="bounty_desc" placeholder="Describe illegal dump site inside ward boundary..." class="form-control form-control-sm" required />
+        </div>
+        <div class="col-4">
+          <label class="form-label fw-bold small mb-1">GPS Lat</label>
+          <input type="number" step="0.0001" name="bounty_lat" value="15.5920" class="form-control form-control-sm font-mono-pt" required />
+        </div>
+        <div class="col-4">
+          <label class="form-label fw-bold small mb-1">GPS Lng</label>
+          <input type="number" step="0.0001" name="bounty_lng" value="73.8120" class="form-control form-control-sm font-mono-pt" required />
+        </div>
+        <div class="col-4">
+          <label class="form-label fw-bold small mb-1">Reward (₹)</label>
+          <input type="number" min="50" name="bounty_reward" value="650" class="form-control form-control-sm font-mono-pt" required />
+        </div>
+        <div class="col-12 col-sm-8">
+          <label class="form-label fw-bold small mb-1">Before-Cleanup Photo (Optional)</label>
+          <input type="file" name="before_photo" accept="image/*" class="form-control form-control-sm" />
+        </div>
+        <div class="col-12 col-sm-4 d-flex align-items-end">
+          <button type="submit" class="btn btn-sm btn-pt-secondary w-100 py-2">Post GPS Bounty</button>
+        </div>
+      </form>
+
+      <div class="d-flex flex-column gap-2">
+        {% for bnt in bounties %}
+        <div class="pt-surface-low rounded p-3 d-flex flex-column gap-2">
+          <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+            <div class="min-w-0">
+              <span class="font-mono-pt fw-bold">{{ bnt.bounty_id }}</span>
+              <span class="ms-1 text-break">{{ bnt.description }}</span>
+              <div class="font-mono-pt text-secondary small">GPS {{ bnt.gps_lat }}, {{ bnt.gps_lng }} • Reward ₹{{ "{:,.0f}".format(bnt.reward_inr) }}</div>
+            </div>
+            <span class="pt-pill {% if bnt.status == 'OPEN' %}pt-pill-warning{% else %}pt-pill-success{% endif %} flex-shrink-0">{{ bnt.status }}</span>
+          </div>
+          {% if bnt.status == 'OPEN' %}
+          <form method="POST" action="{{ url_for('municipal_gate') }}" enctype="multipart/form-data" data-loading-label="Verifying..." class="row g-2 align-items-center">
+            <input type="hidden" name="action" value="claim_bounty" />
+            <input type="hidden" name="bounty_id" value="{{ bnt.bounty_id }}" />
+            <div class="col-4 col-sm-3">
+              <input type="number" name="cleaned_kg" value="40" min="1" max="2500" class="form-control form-control-sm font-mono-pt" placeholder="kg" title="Cleaned plastic weight (kg)" required />
+            </div>
+            <div class="col-8 col-sm-5">
+              <input type="file" name="after_photo" accept="image/*" class="form-control form-control-sm" />
+            </div>
+            <div class="col-12 col-sm-4">
+              <button type="submit" class="btn btn-sm btn-pt-success w-100 text-nowrap">Verify After &amp; Claim</button>
+            </div>
+          </form>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Right Recent Batches Table -->
+  <div class="col-lg-6">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+      <h2 class="font-headline fw-semibold fs-5 mb-0">Recent Entry Gate Batches</h2>
+      <span class="font-mono-pt text-secondary small">{{ batches|length }} Logged</span>
+    </div>
+
+    <div class="pt-card overflow-hidden">
+      <div class="table-responsive">
+        <table class="table pt-table table-hover mb-0">
+          <thead>
+            <tr>
+              <th>Batch ID</th>
+              <th>Source &amp; Evidence</th>
+              <th class="text-end">Weight</th>
+              <th>Status &amp; Contra</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for b in batches %}
+            <tr>
+              <td class="font-mono-pt fw-bold">
+                {{ b.batch_code }}
+                {% if b.expires_at %}
+                <div class="text-secondary" style="font-size:10px;">TTL: {{ b.expires_at[:10] }}</div>
+                {% endif %}
+              </td>
+              <td>
+                <div>{{ b.source_label }}</div>
+                {% if b.cam_evidence_hash %}
+                <div class="font-mono-pt text-secondary" style="font-size:11px;">CAM: {{ b.cam_evidence_hash[:14] }}...</div>
+                {% endif %}
+              </td>
+              <td class="text-end tabular-nums text-nowrap">{{ "{:,.1f}".format(b.dispatched_kg) }} kg</td>
+              <td>
+                <div class="d-flex flex-column align-items-start gap-1">
+                  {% if 'VOIDED' in b.status %}
+                    <span class="pt-pill pt-pill-neutral">{{ b.status }}</span>
+                  {% elif 'FROZEN' in b.status or 'AUDIT_HOLD' in b.status %}
+                    <span class="pt-pill pt-pill-danger">{{ b.status }}</span>
+                  {% elif 'PENDING' in b.status %}
+                    <span class="pt-pill pt-pill-warning">{{ b.status }}</span>
+                  {% else %}
+                    <span class="pt-pill pt-pill-success">{{ b.status }}</span>
+                  {% endif %}
+                  {% if b.state != 'VOIDED_BY_CONTRA' and not b.contra_requested_by %}
+                  <form method="POST" action="{{ url_for('municipal_gate') }}" data-loading-label="Requesting..." class="d-flex flex-wrap gap-1 mt-1 w-100">
+                    <input type="hidden" name="action" value="request_contra" />
+                    <input type="hidden" name="batch_db_id" value="{{ b.id }}" />
+                    <input type="text" name="contra_reason" placeholder="Typo reason" class="form-control form-control-sm" style="min-width:100px;max-width:140px" required />
+                    <button type="submit" class="btn btn-sm btn-outline-secondary py-0">Contra</button>
+                  </form>
+                  {% elif b.contra_requested_by %}
+                  <div class="small text-warning fw-bold mt-1">Contra Pending Auditor</div>
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,25 @@
+# Python virtual environment & bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environment & local SQLite database
+.env
+*.db
+*.sqlite
+*.sqlite3
+
+# Node / frontend build artifacts (if built)
+node_modules/
+dist/
+
+# Uploaded proofs (keep folder structure)
+polytrace/static/uploads/*
+!polytrace/static/uploads/.gitkeep
+
+# IDE / OS
+.vscode/
+.DS_Store
+Thumbs.db

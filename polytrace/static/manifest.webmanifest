@@ -1,0 +1,9 @@
+{
+  "name": "PolyTrace EPR Compliance",
+  "short_name": "PolyTrace",
+  "start_url": "/login",
+  "display": "standalone",
+  "background_color": "#F8FAF6",
+  "theme_color": "#064E3B",
+  "description": "Offline-first plastic recycling chain-of-custody and EPR verification."
+}

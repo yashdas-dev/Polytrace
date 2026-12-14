@@ -1,0 +1,389 @@
+{% extends "base.html" %}
+{% block title %}PolyTrace — SAWPRS Buy-Back Centre &amp; Micro-Payout Ledger{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-column flex-lg-row align-items-lg-center justify-content-between gap-3 mb-4">
+  <div>
+    <h1 class="font-headline fw-bold fs-3 mb-1">Buy-Back Centre (SAWPRS) &amp; Micro-Payout Ledger</h1>
+    <p class="text-secondary mb-0">
+      Informal collector onboarding (DPDP Act 2023 salted identity vault), two-tier ₹50k GST/MICRO_LOT ingestion,
+      closed-loop RazorpayX UPI payouts, and truckload roll-ups.
+    </p>
+  </div>
+  <div class="pt-card p-2 px-3 d-flex flex-wrap align-items-center gap-2 flex-shrink-0">
+    <span id="edge-mode-pill" class="pt-pill pt-pill-success">ONLINE SYNC</span>
+    <button type="button" id="toggle-offline-btn" class="btn btn-sm btn-outline-secondary">Simulate Offline</button>
+    <span id="offline-queue-count" class="font-mono-pt small fw-bold">0 queued</span>
+    <button type="button" id="sync-offline-btn" class="btn btn-sm btn-pt-success">Sync Edge Queue</button>
+  </div>
+</div>
+
+<!-- Top Capacity & Cash-Pool Strip -->
+<section class="pt-card p-3 p-md-4 mb-4">
+  <div class="row g-3 align-items-center">
+    <div class="col-lg-8">
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+        <div class="d-flex align-items-center gap-2">
+          <span class="material-symbols-outlined text-success">warehouse</span>
+          <span class="fw-bold tabular-nums">
+            Daily Warehouse Intake Cap: {{ "{:,.0f}".format(daily_used_kg) }} / {{ "{:,.0f}".format(daily_cap_kg) }} kg Used
+          </span>
+        </div>
+        <span class="font-mono-pt text-secondary tabular-nums">{{ capacity_pct }}% Capacity</span>
+      </div>
+      <div class="progress pt-progress" role="progressbar" aria-valuenow="{{ daily_used_kg|int }}" aria-valuemin="0" aria-valuemax="{{ daily_cap_kg|int }}">
+        <div class="progress-bar pt-progress-bar" style="width: {{ capacity_pct }}%"></div>
+      </div>
+    </div>
+    <div class="col-lg-4 pt-border-lg-start ps-lg-4">
+      <div class="d-flex align-items-center gap-2">
+        <span class="material-symbols-outlined text-success fs-4 flex-shrink-0">payments</span>
+        <span class="font-headline fw-bold fs-5 text-success tabular-nums">
+          Monthly Bank Cash-Pool: ₹{{ "{:,.0f}".format(cash_pool_inr) }}
+        </span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="row g-4 align-items-start">
+  <!-- Left Purchase Form Card -->
+  <div class="col-lg-6">
+    <div class="pt-card p-3 p-sm-4 mb-4">
+      <div class="pt-card-header-line pb-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <h2 class="font-headline fw-semibold fs-5 mb-0">
+          Log Scrap Purchase by Collector ({{ next_batch_code }})
+        </h2>
+        <span class="font-mono-pt text-secondary small">AGG-108</span>
+      </div>
+
+      <form id="aggregator-form" data-edge-mode="aggregator" data-micro-cash-cap="{{ micro_cash_cap_kg }}" data-loading-label="Recording Receipt..." method="POST" action="{{ url_for('aggregator') }}" enctype="multipart/form-data" class="d-flex flex-column gap-3">
+        <input type="hidden" name="action" value="log_purchase" />
+        <input type="hidden" id="payment-method-input" name="payment_method" value="cash" />
+
+        <div>
+          <label class="form-label fw-bold small mb-1" for="agg-category-select">Plastic Category</label>
+          <select id="agg-category-select" name="category" class="form-select">
+            {% for cat_label, min_rate in polymer_categories.items() %}
+            <option value="{{ cat_label }}" data-min-rate="{{ min_rate }}">{{ cat_label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="row g-3">
+          <div class="col-sm-6">
+            <label class="form-label fw-bold small mb-1" for="agg-weight-input">Gross Weight (kg)</label>
+            <input type="number" id="agg-weight-input" name="weight_kg" min="1" step="0.1" value="40" class="form-control font-mono-pt tabular-nums mb-2" required />
+            <span id="agg-weight-badge" class="pt-pill pt-pill-info">
+              <span class="material-symbols-outlined" style="font-size:14px">info</span>
+              <span>Under {{ micro_cash_cap_kg }} kg Micro-Lot Cash Cap</span>
+            </span>
+          </div>
+          <div class="col-sm-6">
+            <label class="form-label fw-bold small mb-1" for="agg-amount-input">Amount Paid to Collector (₹)</label>
+            <input type="number" id="agg-amount-input" name="amount_inr" min="1" step="1" value="760" class="form-control font-mono-pt tabular-nums mb-2" required />
+            <span id="agg-rate-badge" class="pt-pill pt-pill-success">₹19/kg — Fair Market Rate Verified</span>
+          </div>
+        </div>
+
+        <div id="agg-tier-panel" class="border rounded p-3" style="background: var(--pt-warning-container);">
+          <div id="agg-tier-badge" class="fw-bold mb-2">SAWPRS Tier: MICRO_LOT (&lt; ₹50,000 — GST Exempt)</div>
+          <div id="agg-micro-fields" class="d-flex flex-column gap-3">
+            <div>
+              <label class="form-label fw-bold small mb-2">Automated Voice IVR Consent (Cash Payouts)</label>
+              <div class="pt-ivr-notice">
+                <span class="material-symbols-outlined text-warning">phone_in_talk</span>
+                <span>
+                  Automated IVR call asks the collector to
+                  <strong>Press 1 (Confirm)</strong> or
+                  <strong>Press 2 (Reject)</strong>.
+                  No OTP typing required.
+                </span>
+              </div>
+            </div>
+            <div class="row g-2">
+              <div class="col-6">
+                <label class="form-label fw-bold small mb-1" for="agg-gps-lat">Geo Lat</label>
+                <input type="number" id="agg-gps-lat" step="0.0001" name="gps_lat" value="15.5930" class="form-control font-mono-pt" />
+              </div>
+              <div class="col-6">
+                <label class="form-label fw-bold small mb-1" for="agg-gps-lng">Geo Lng</label>
+                <input type="number" id="agg-gps-lng" step="0.0001" name="gps_lng" value="73.8140" class="form-control font-mono-pt" />
+              </div>
+            </div>
+          </div>
+          <div id="agg-gst-fields" class="row g-2 d-none">
+            <div class="col-sm-4">
+              <label class="form-label fw-bold small mb-1">GST Invoice No.</label>
+              <input type="text" name="invoice_no" placeholder="GST/GA/2026-27/..." class="form-control form-control-sm font-mono-pt" />
+            </div>
+            <div class="col-sm-4">
+              <label class="form-label fw-bold small mb-1">E-Way Bill</label>
+              <input type="text" name="e_way_bill" placeholder="EWB-3010..." class="form-control form-control-sm font-mono-pt" />
+            </div>
+            <div class="col-sm-4">
+              <label class="form-label fw-bold small mb-1">e-Invoice IRN</label>
+              <input type="text" name="irn" placeholder="IRN-2026-..." class="form-control form-control-sm font-mono-pt" />
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="form-label fw-bold small mb-1">Payment Method</div>
+          <div class="row g-2">
+            <div class="col-sm-6">
+              <button type="button" data-pay-btn="cash" class="btn btn-pt-success w-100 d-flex align-items-center justify-content-center gap-1 py-2">
+                <span class="material-symbols-outlined" style="font-size:18px">phone_in_talk</span>
+                <span>Cash (Voice IVR Consent)</span>
+              </button>
+            </div>
+            <div class="col-sm-6">
+              <button type="button" data-pay-btn="upi" class="btn btn-outline-secondary w-100 d-flex align-items-center justify-content-center gap-1 py-2">
+                <span class="material-symbols-outlined" style="font-size:18px">account_balance_wallet</span>
+                <span>Closed-Loop UPI (RazorpayX)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div id="cash-ivr-panel">
+          <label class="form-label fw-bold small mb-1" for="phone-input">Collector Mobile <span class="text-secondary fw-normal">(Sandbox — Hashed via DPDP Vault)</span></label>
+          <input type="tel" id="phone-input" name="phone_input" value="+91 9823011101" class="form-control font-mono-pt mb-2" required />
+          <span class="pt-pill pt-pill-success">
+            <span class="material-symbols-outlined" style="font-size:14px">verified</span>
+            <span>Salted SHA-256 Mobile Hash Logged</span>
+          </span>
+        </div>
+
+        <div id="upi-panel" class="d-none">
+          <div class="row g-2 mb-2">
+            <div class="col-sm-6">
+              <label class="form-label fw-bold small mb-1" for="upi-id-input">Collector / BBC UPI ID <span class="text-secondary fw-normal">(Sandbox)</span></label>
+              <input type="text" id="upi-id-input" name="upi_id" value="ramesh.scrap@okicici" class="form-control font-mono-pt" />
+            </div>
+            <div class="col-sm-6">
+              <label class="form-label fw-bold small mb-1" for="upi-utr-input">UTR (blank = auto RazorpayX)</label>
+              <input type="text" id="upi-utr-input" name="upi_utr" placeholder="Auto-generated via RazorpayX" class="form-control font-mono-pt" />
+            </div>
+          </div>
+          <span class="pt-pill pt-pill-success">
+            <span class="material-symbols-outlined" style="font-size:14px">verified</span>
+            <span>Closed-Loop UPI Payout Mandate</span>
+          </span>
+        </div>
+
+        <div>
+          <label class="form-label fw-bold small mb-1" for="agg-mrf-select">Destination MRF Facility</label>
+          <select id="agg-mrf-select" name="destination_mrf" class="form-select">
+            <option>MRF-01: North Goa Material Recovery Facility</option>
+            <option>MRF-02: Mapusa Central Sorting Hub</option>
+            <option>MRF-03: Saligao Integrated MRF</option>
+          </select>
+        </div>
+
+        <div>
+          <div class="form-label fw-bold small mb-1">Geo-Tagged Live Photo &amp; Scale Readout</div>
+          <label class="pt-dropzone d-flex flex-column align-items-center justify-content-center p-3 text-center w-100">
+            <span class="material-symbols-outlined text-success fs-3 mb-1">add_a_photo</span>
+            <span id="agg-file-label" class="fw-bold">Upload Scale &amp; Scrap Load Photo</span>
+            <span class="text-secondary small">WORM SHA-256 hashed</span>
+            <input type="file" name="scale_photo" accept="image/*" class="d-none" data-preview-target="agg-file-label" />
+          </label>
+        </div>
+
+        <div class="pt-3 border-top d-flex justify-content-end">
+          <button type="submit" class="btn btn-pt-success px-4 py-2 d-inline-flex align-items-center justify-content-center gap-2 w-100 w-sm-auto">
+            <span class="material-symbols-outlined" style="font-size:18px">verified</span>
+            <span>Register SAWPRS Receipt ({{ next_batch_code }})</span>
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Buy-Back Centre Onboarding & DPDP 2023 PII Vault -->
+    <div class="pt-card p-3 p-sm-4">
+      <div class="pt-card-header-line pb-2 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <h2 class="font-headline fw-semibold fs-5 mb-0">SAWPRS Onboarding &amp; DPDP Act 2023 PII Vault</h2>
+        <span class="pt-pill pt-pill-info">Salted Hash Isolation</span>
+      </div>
+      <form method="POST" action="{{ url_for('aggregator') }}" data-loading-label="Onboarding..." class="row g-2 mb-3">
+        <input type="hidden" name="action" value="onboard_collector" />
+        <div class="col-12 col-sm-4">
+          <label class="form-label fw-bold small mb-1">Collector Name</label>
+          <input type="text" name="collector_name" placeholder="e.g. Suresh P." class="form-control form-control-sm" required />
+        </div>
+        <div class="col-7 col-sm-5">
+          <label class="form-label fw-bold small mb-1">Mobile (Sandbox)</label>
+          <input type="text" name="collector_phone" placeholder="+91 90000 11101" class="form-control form-control-sm font-mono-pt" required />
+        </div>
+        <div class="col-5 col-sm-3">
+          <label class="form-label fw-bold small mb-1">ID Last 4</label>
+          <input type="text" name="id_doc_last4" maxlength="4" placeholder="4412" class="form-control form-control-sm font-mono-pt" required />
+        </div>
+        <div class="col-12 d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2">
+          <label class="form-check small mb-0">
+            <input class="form-check-input" type="checkbox" name="dpdp_consent" checked required />
+            <span>DPDP Act 2023 Consent Granted</span>
+          </label>
+          <button type="submit" class="btn btn-sm btn-pt-secondary">Onboard Collector</button>
+        </div>
+      </form>
+
+      <div class="table-responsive">
+        <table class="table table-sm pt-table mb-0">
+          <thead>
+            <tr>
+              <th>Salted mobile_hash</th>
+              <th>Vault Status</th>
+              <th class="text-end">DPDP Erasure</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for pr in pii_records %}
+            <tr>
+              <td class="font-mono-pt small">
+                {{ pr.mobile_hash[:16] }}...
+                <div class="text-secondary">{{ pr.collector_name }} ({{ pr.masked_label }})</div>
+              </td>
+              <td>
+                {% if pr.erased_at %}
+                <span class="pt-pill pt-pill-neutral">ERASED</span>
+                {% else %}
+                <span class="pt-pill pt-pill-success">CONSENTED</span>
+                {% endif %}
+              </td>
+              <td class="text-end">
+                {% if not pr.erased_at %}
+                <form method="POST" action="{{ url_for('aggregator') }}" data-loading-label="Erasing...">
+                  <input type="hidden" name="action" value="erase_pii" />
+                  <input type="hidden" name="mobile_hash" value="{{ pr.mobile_hash }}" />
+                  <button type="submit" class="btn btn-sm btn-outline-danger py-0">Erase PII</button>
+                </form>
+                {% else %}
+                <span class="small text-secondary font-mono-pt">{{ pr.erased_at[:10] }}</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right Column: Micro-Lot Roll-Up + Recent Purchases -->
+  <div class="col-lg-6">
+    <!-- Merge MICRO_LOT into Formal GST_BULK Truckload -->
+    <div class="pt-card p-3 p-sm-4 mb-4">
+      <div class="pt-card-header-line pb-2 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <h2 class="font-headline fw-semibold fs-5 mb-0">Roll Up MICRO_LOT Receipts into GST_BULK Truckload</h2>
+        <span class="pt-pill pt-pill-warning">Tier 2 (&ge; ₹50k E-Way + IRN)</span>
+      </div>
+      <form method="POST" action="{{ url_for('aggregator') }}" data-loading-label="Merging Lots..." class="d-flex flex-column gap-2">
+        <input type="hidden" name="action" value="rollup_micro_lots" />
+        {% if micro_lots_available %}
+        <div class="d-flex flex-column gap-2 mb-2" style="max-height:175px;overflow-y:auto;">
+          {% for ml in micro_lots_available %}
+          <label class="pt-surface-low rounded p-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2" style="cursor:pointer;">
+            <span class="d-flex align-items-center gap-2">
+              <input class="form-check-input m-0 flex-shrink-0" type="checkbox" name="micro_lot_ids" value="{{ ml.id }}" />
+              <span>
+                <span class="font-mono-pt fw-bold">{{ ml.batch_code }}</span> • {{ "{:,.0f}".format(ml.dispatched_kg) }} kg (₹{{ "{:,.0f}".format(ml.amount_inr or 0) }})
+              </span>
+            </span>
+            <span class="font-mono-pt text-secondary small text-truncate" style="max-width:160px;">{{ ml.ward_or_collector }}</span>
+          </label>
+          {% endfor %}
+        </div>
+        <div class="row g-2">
+          <div class="col-12 col-sm-4">
+            <label class="form-label fw-bold small mb-1">GST Invoice (Sandbox)</label>
+            <input type="text" name="rollup_invoice_no" placeholder="GST Invoice" value="GST/GA/2026-27/8801" class="form-control form-control-sm font-mono-pt" required />
+          </div>
+          <div class="col-6 col-sm-4">
+            <label class="form-label fw-bold small mb-1">E-Way Bill</label>
+            <input type="text" name="rollup_eway_bill" placeholder="E-Way Bill" value="EWB-301094851101" class="form-control form-control-sm font-mono-pt" required />
+          </div>
+          <div class="col-6 col-sm-4">
+            <label class="form-label fw-bold small mb-1">IRN</label>
+            <input type="text" name="rollup_irn" placeholder="IRN" value="IRN-2026-8801-AGG" class="form-control form-control-sm font-mono-pt" required />
+          </div>
+        </div>
+        <button type="submit" class="btn btn-sm btn-pt-success mt-2 align-self-sm-end">Merge Selected Micro-Lots into GST_BULK</button>
+        {% else %}
+        <div class="text-secondary small">No eligible IVR-verified MICRO_LOT receipts available for roll-up.</div>
+        {% endif %}
+      </form>
+    </div>
+
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+      <h2 class="font-headline fw-semibold fs-5 mb-0">Recent SAWPRS Collector Purchases</h2>
+      <span class="font-mono-pt text-secondary small tabular-nums">{{ "{:,.0f}".format(daily_used_kg) }} kg Logged Today</span>
+    </div>
+
+    <div class="pt-card overflow-hidden">
+      <div class="table-responsive">
+        <table class="table pt-table table-hover mb-0">
+          <thead>
+            <tr>
+              <th>Batch &amp; Tier</th>
+              <th>Hashed ID / UPI</th>
+              <th class="text-end">Weight &amp; ₹</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for p in purchases %}
+            <tr>
+              <td class="font-mono-pt fw-bold">
+                {{ p.batch_code }}
+                <div><span class="pt-pill pt-pill-neutral py-0 px-2" style="font-size:10px;">{{ p.compliance_tier }}</span></div>
+              </td>
+              <td class="font-mono-pt small text-break">{{ p.ward_or_collector }}</td>
+              <td class="text-end tabular-nums text-nowrap">
+                {{ "{:,.1f}".format(p.dispatched_kg) }} kg
+                <div class="text-secondary small">₹{{ "{:,.0f}".format(p.amount_inr or 0) }}</div>
+              </td>
+              <td>
+                <div class="d-flex flex-column align-items-start gap-1">
+                  {% if p.ivr_status == 'PENDING_CALL' %}
+                    <span class="pt-pill pt-pill-warning">PENDING IVR CONSENT</span>
+                    <div class="d-flex flex-wrap gap-1 mt-1">
+                      <form method="POST" action="{{ url_for('api_ivr_dtmf') }}" data-loading-label="Confirming..." class="m-0">
+                        <input type="hidden" name="batch_id" value="{{ p.id }}" />
+                        <input type="hidden" name="digit" value="1" />
+                        <button type="submit" class="btn btn-sm btn-outline-success py-0 px-2">Sandbox IVR: Press 1</button>
+                      </form>
+                      <form method="POST" action="{{ url_for('api_ivr_dtmf') }}" data-loading-label="Rejecting..." class="m-0">
+                        <input type="hidden" name="batch_id" value="{{ p.id }}" />
+                        <input type="hidden" name="digit" value="2" />
+                        <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-2">Sandbox IVR: Press 2</button>
+                      </form>
+                    </div>
+                  {% elif p.ivr_status == 'CONFIRMED_1' %}
+                    <span class="pt-pill pt-pill-success">IVR VERIFIED</span>
+                  {% elif p.ivr_status == 'REJECTED_2' %}
+                    <span class="pt-pill pt-pill-danger">IVR REJECTED</span>
+                  {% else %}
+                    <span class="pt-pill pt-pill-success">{{ p.source_label }}</span>
+                  {% endif %}
+                  {% if 'VOIDED' in p.status or 'ROLLED_UP' in p.status %}
+                    <span class="pt-pill pt-pill-neutral">{{ p.status }}</span>
+                  {% elif 'FROZEN' in p.status or 'AUDIT_HOLD' in p.status or 'BLOCKED' in p.status %}
+                    <span class="pt-pill pt-pill-danger">{{ p.status }}</span>
+                  {% elif 'PENDING' in p.status %}
+                    <span class="pt-pill pt-pill-warning">{{ p.status }}</span>
+                  {% else %}
+                    <span class="pt-pill pt-pill-info">{{ p.status }}</span>
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

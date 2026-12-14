@@ -1,0 +1,317 @@
+{% extends "base.html" %}
+{% block title %}PolyTrace — MRF Gate-In Handshake &amp; 5-Polymer Splitter{% endblock %}
+
+{% block content %}
+<div class="mx-auto" style="max-width: 1040px;">
+  {% if active_batch %}
+  <!-- Incoming Shipment Gate-In Custody Handshake + Ballast & Route Leakage Guard -->
+  <div class="pt-card p-3 p-md-4 mb-4">
+    <div class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2 pb-3 mb-3 border-bottom">
+      <div class="d-flex align-items-center gap-3 min-w-0">
+        <span class="rounded p-2 flex-shrink-0 {% if 'FROZEN' in active_batch.status or active_batch.state == 'AUDIT_HOLD' %}pt-pill-danger{% elif active_batch.mrf_handshake_confirmed %}pt-pill-success{% else %}pt-pill-warning{% endif %}">
+          <span class="material-symbols-outlined">local_shipping</span>
+        </span>
+        <div class="min-w-0">
+          <div class="small fw-bold text-secondary text-uppercase">
+            Incoming Shipment Gate-In Custody Handshake ({{ pending_count }} Pending)
+          </div>
+          <div class="fw-bold fs-6 tabular-nums">
+            Incoming Batch {{ active_batch.batch_code }} from {{ active_batch.source_label }}
+            (Dispatched: {{ "{:,.1f}".format(active_batch.dispatched_kg) }} kg
+            {% if active_batch.bin_scans_kg %} • Ward Bin Scans: {{ "{:,.0f}".format(active_batch.bin_scans_kg) }} kg{% endif %})
+          </div>
+        </div>
+      </div>
+      <span class="pt-pill {% if 'FROZEN' in active_batch.status %}pt-pill-danger{% else %}pt-pill-success{% endif %} align-self-start align-self-md-center">
+        <span class="material-symbols-outlined" style="font-size:15px">
+          {% if 'FROZEN' in active_batch.status %}error{% else %}check_circle{% endif %}
+        </span>
+        <span>Within ±{{ "%.1f"|format(tolerance_pct) }}% Transit Tolerance</span>
+      </span>
+    </div>
+
+    <div class="row g-3 align-items-start">
+      <div class="col-lg-4">
+        <form method="GET" action="{{ url_for('mrf_splitter') }}">
+          <label class="form-label fw-bold small mb-1" for="mrf-select-batch">Select Incoming Dispatch</label>
+          <select id="mrf-select-batch" name="batch_db_id" class="form-select" onchange="this.form.submit()">
+            <optgroup label="Municipal Sanitation Ward">
+              {% for b in incoming if b.source_type == 'municipal' %}
+              <option value="{{ b.id }}" {% if b.id == active_batch.id %}selected{% endif %}>
+                Municipal {{ b.batch_code }} ({{ "{:,.0f}".format(b.dispatched_kg) }} kg) — {{ b.status }}
+              </option>
+              {% endfor %}
+            </optgroup>
+            <optgroup label="Buy-Back Centre / Scrap Aggregator (AGG-108)">
+              {% for b in incoming if b.source_type == 'aggregator' %}
+              <option value="{{ b.id }}" {% if b.id == active_batch.id %}selected{% endif %}>
+                Aggregator {{ b.batch_code }} ({{ "{:,.0f}".format(b.dispatched_kg) }} kg) — {{ b.status }}
+              </option>
+              {% endfor %}
+            </optgroup>
+          </select>
+        </form>
+
+        <!-- Contra Reversal Request -->
+        {% if active_batch.state != 'VOIDED_BY_CONTRA' and not active_batch.contra_requested_by %}
+        <form method="POST" action="{{ url_for('mrf_splitter') }}" data-loading-label="Requesting..." class="mt-3 d-flex gap-2">
+          <input type="hidden" name="action" value="request_contra" />
+          <input type="hidden" name="batch_db_id" value="{{ active_batch.id }}" />
+          <input type="text" name="contra_reason" placeholder="Scale typo? Contra reason..." class="form-control form-control-sm" required />
+          <button type="submit" class="btn btn-sm btn-outline-secondary text-nowrap">Contra</button>
+        </form>
+        {% elif active_batch.contra_requested_by %}
+        <div class="small text-warning fw-bold mt-2">Contra Reversal Pending Auditor</div>
+        {% endif %}
+      </div>
+
+      <div class="col-lg-8">
+        <form
+          id="mrf-gate-form"
+          data-dispatched-kg="{{ active_batch.dispatched_kg }}"
+          data-tolerance-pct="{{ tolerance_pct }}"
+          data-loading-label="Verifying Gate-In..."
+          method="POST"
+          action="{{ url_for('mrf_splitter') }}"
+          class="row g-2 align-items-end"
+        >
+          <input type="hidden" name="action" value="gate_in" />
+          <input type="hidden" name="batch_db_id" value="{{ active_batch.id }}" />
+          <input type="hidden" name="iot_device_id" value="{{ iot_device.device_id if iot_device else 'DEV-MRF-01' }}" />
+          <input type="hidden" id="mrf-iot-payload" name="iot_payload" value="" />
+
+          <div class="col-6 col-sm-4 col-md-3">
+            <label class="form-label fw-bold small mb-1" for="mrf-gate-in-input">Gate-In (kg)</label>
+            <input type="number" step="0.1" id="mrf-gate-in-input" name="gate_in_kg" value="{{ active_batch.gate_in_kg or active_batch.dispatched_kg }}" class="form-control form-control-sm font-mono-pt tabular-nums" />
+          </div>
+          <div class="col-6 col-sm-4 col-md-2">
+            <label class="form-label fw-bold small mb-1" for="mrf-gross-input">Gross (kg)</label>
+            <input type="number" step="0.1" id="mrf-gross-input" name="gross_kg" value="{{ active_batch.gross_kg or active_batch.dispatched_kg }}" class="form-control form-control-sm font-mono-pt" />
+          </div>
+          <div class="col-4 col-sm-4 col-md-2">
+            <label class="form-label fw-bold small mb-1" for="mrf-tare-input">Tare (kg)</label>
+            <input type="number" step="0.1" id="mrf-tare-input" name="vehicle_tare_kg" value="{{ active_batch.vehicle_tare_kg or 0 }}" class="form-control form-control-sm font-mono-pt" />
+          </div>
+          <div class="col-4 col-sm-6 col-md-2">
+            <label class="form-label fw-bold small mb-1" for="mrf-vol-input">Vol (m³)</label>
+            <input type="number" step="0.01" id="mrf-vol-input" name="volume_m3" value="{{ active_batch.volume_m3 or 4 }}" class="form-control form-control-sm font-mono-pt" />
+          </div>
+          <div class="col-4 col-sm-6 col-md-3">
+            <label class="form-label fw-bold small mb-1" for="mrf-moist-input">Moisture (%)</label>
+            <input type="number" step="0.1" id="mrf-moist-input" name="moisture_pct" value="{{ active_batch.moisture_pct or 0 }}" class="form-control form-control-sm font-mono-pt" />
+          </div>
+
+          <!-- 1-in-10 Bale Core-Breaking Audit & Metal Detector Gate -->
+          <div class="col-12 pt-2 border-top mt-2">
+            <div class="small fw-bold text-uppercase text-secondary mb-2">1-in-10 Bale Core-Breaking Audit &amp; Conveyor Metal Detector</div>
+            <div class="row g-2 align-items-center">
+              <div class="col-6 col-sm-3">
+                <label class="form-label small fw-bold mb-1">Bale Count</label>
+                <input type="number" min="1" name="bale_count" value="10" class="form-control form-control-sm font-mono-pt" />
+              </div>
+              <div class="col-6 col-sm-4">
+                <label class="form-label small fw-bold mb-1">Ballast Penalty (kg)</label>
+                <input type="number" step="0.1" min="0" name="ballast_deduction_kg" value="{{ active_batch.ballast_deduction_kg or 0 }}" class="form-control form-control-sm font-mono-pt" />
+              </div>
+              <div class="col-12 col-sm-5 d-flex flex-wrap gap-3 pt-sm-3">
+                <label class="form-check small fw-bold mb-0"><input class="form-check-input" type="checkbox" name="core_audit_done" checked /> 1-in-10 Core Broken</label>
+                <label class="form-check small fw-bold mb-0"><input class="form-check-input" type="checkbox" name="metal_scan_ok" checked /> Metal Scan Clear</label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Cab/Platform CV + IoT HMAC -->
+          <div class="col-12 d-flex flex-wrap gap-3 pt-2">
+            <label class="form-check small fw-bold mb-0"><input class="form-check-input" type="checkbox" name="cab_empty_ok" checked /> Cab Empty Verified</label>
+            <label class="form-check small fw-bold mb-0"><input class="form-check-input" type="checkbox" name="platform_clear_ok" checked /> Platform Clear Verified</label>
+          </div>
+          <div class="col-sm-5">
+            <input type="text" id="mrf-iot-ts" name="iot_timestamp" placeholder="IoT UTC Timestamp" class="form-control form-control-sm font-mono-pt" />
+          </div>
+          <div class="col-sm-7">
+            <input type="text" id="mrf-iot-sig" name="iot_signature" placeholder="IoT HMAC-SHA256 (optional or Sign)" class="form-control form-control-sm font-mono-pt" />
+          </div>
+
+          <div class="col-12 col-md-7 d-flex flex-wrap align-items-center gap-2 pt-1">
+            <button type="button" class="btn btn-sm btn-outline-success iot-sign-btn" data-device="DEV-MRF-01" data-weight-src="#mrf-gate-in-input" data-ts-target="#mrf-iot-ts" data-sig-target="#mrf-iot-sig" data-payload-target="#mrf-iot-payload">
+              Sign Sandbox IoT Packet
+            </button>
+            <span id="mrf-rain-net-badge" class="font-mono-pt small fw-bold text-success">
+              Net: {{ "{:,.1f}".format(active_batch.net_adjusted_kg or active_batch.dispatched_kg) }} kg
+            </span>
+          </div>
+          <div class="col-12 col-md-5 pt-1">
+            <button type="submit" class="btn btn-pt-success w-100 py-2 d-inline-flex align-items-center justify-content-center gap-1" {% if active_batch.status == 'SPLIT AT MRF' %}disabled{% endif %}>
+              <span class="material-symbols-outlined" style="font-size:18px">how_to_reg</span>
+              <span>{{ 'Receipt Confirmed' if active_batch.mrf_handshake_confirmed else 'Confirm Receipt &amp; Ballast Audit' }}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Incoming Batch Summary -->
+  <div class="pt-card p-3 p-sm-4 mb-4 d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3">
+    <div class="d-flex align-items-start gap-3 min-w-0">
+      <span class="rounded p-3 pt-pill-success flex-shrink-0">
+        <span class="material-symbols-outlined fs-4">inventory_2</span>
+      </span>
+      <div class="min-w-0">
+        <div class="small fw-bold text-secondary text-uppercase">Incoming Verified Batch</div>
+        <h1 class="font-headline fw-bold fs-4 mb-1 tabular-nums">
+          Batch {{ active_batch.batch_code }}: {{ "{:,.1f}".format(parent_weight) }} kg Net Plastic Waste
+        </h1>
+        <div class="font-mono-pt text-secondary small text-break">
+          Origin: {{ active_batch.source_label }} ({{ active_batch.ward_or_collector }}) • Ballast Deducted: {{ "{:,.1f}".format(active_batch.ballast_deduction_kg or 0) }} kg
+        </div>
+      </div>
+    </div>
+    <div class="flex-shrink-0">
+      {% if active_batch.status == 'SPLIT AT MRF' %}
+        <span class="pt-pill pt-pill-success">SPLIT &amp; DISPATCHED</span>
+      {% elif 'FROZEN' in active_batch.status or active_batch.state == 'AUDIT_HOLD' %}
+        <span class="pt-pill pt-pill-danger">{{ active_batch.status }}</span>
+      {% elif active_batch.mrf_handshake_confirmed %}
+        <span class="pt-pill pt-pill-success">READY FOR SORTING</span>
+      {% else %}
+        <span class="pt-pill pt-pill-warning">PENDING MRF HANDSHAKE</span>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- 5-Polymer Splitter Form (Strict Polymer Lineage Inheritance) -->
+  <div class="pt-card p-3 p-sm-4">
+    <div class="pt-card-header-line pb-3 mb-4 d-flex justify-content-between align-items-start flex-wrap gap-2">
+      <div>
+        <h2 class="font-headline fw-semibold fs-5 mb-1">Split Parent Batch into Category-Locked Polymer Streams</h2>
+        <p class="text-secondary mb-0">
+          Locks <code>polymer_category</code> (<code>CAT_1_RIGID</code>, <code>CAT_2_FLEX</code>, <code>CAT_3_MLP</code>) so child batches cannot be misclassified downstream.
+        </p>
+      </div>
+      <span class="pt-pill pt-pill-info">Target Net: {{ "{:,.1f}".format(parent_weight) }} kg</span>
+    </div>
+
+    <form
+      id="mrf-split-form"
+      data-parent-kg="{{ parent_weight }}"
+      data-reject-threshold="{{ reject_threshold_pct }}"
+      data-loading-label="Splitting Streams..."
+      method="POST"
+      action="{{ url_for('mrf_splitter') }}"
+      enctype="multipart/form-data"
+    >
+      <input type="hidden" name="action" value="split" />
+      <input type="hidden" name="batch_db_id" value="{{ active_batch.id }}" />
+      {% if active_batch.batch_code == '#B-101' %}
+      <input type="hidden" name="existing_landfill_receipt" value="landfill_receipt_b101.pdf" />
+      {% endif %}
+
+      <div class="border rounded mb-4">
+        {% set stream_rows = [
+          ('PET Bottles', 'CAT_1_RIGID', 'pet_kg', split_defaults.pet, active_batch.batch_code ~ 'A', 'pet_dest', ['PP-204: Goa CleanFlakes (Verna)', 'PP-209: Konkan Polymer Washers (Mapusa)']),
+          ('HDPE Containers', 'CAT_1_RIGID', 'hdpe_kg', split_defaults.hdpe, active_batch.batch_code ~ 'B', 'hdpe_dest', ['PP-209: Konkan Polymer Washers (Mapusa)', 'PP-204: Goa CleanFlakes (Verna)']),
+          ('PP Rigid Packaging', 'CAT_1_RIGID', 'pp_kg', split_defaults.pp, active_batch.batch_code ~ 'C', 'pp_dest', ['PP-209: Konkan Polymer Washers', 'PP-204: Goa CleanFlakes (Verna)']),
+          ('LDPE Flexible Film', 'CAT_2_FLEX', 'ldpe_kg', split_defaults.ldpe, active_batch.batch_code ~ 'D', 'ldpe_dest', ['PP-215: Western Film Recyclers', 'PP-204: Goa CleanFlakes (Verna)']),
+          ('MLP Chip Wrappers', 'CAT_3_MLP', 'mlp_kg', split_defaults.mlp, active_batch.batch_code ~ 'E', 'mlp_dest', ['COP-102: Cement Co-Processing Plant', 'LDF-01: Municipal Sanitary Landfill'])
+        ] %}
+
+        {% for label, cat_code, field_name, default_val, child_id, dest_name, dest_opts in stream_rows %}
+        <div class="p-3 border-bottom row g-3 align-items-center">
+          <div class="col-md-5">
+            <label class="form-label fw-bold small mb-1 d-flex flex-wrap align-items-center gap-1">
+              <span>{{ label }}</span>
+              <span class="pt-pill pt-pill-neutral py-0 px-2 font-mono-pt" style="font-size:10px;">{{ cat_code }}</span>
+            </label>
+            <div class="input-group mb-1">
+              <input type="number" step="0.1" min="0" name="{{ field_name }}" value="{{ default_val }}" class="form-control font-mono-pt tabular-nums mrf-stream-input" />
+              <span class="input-group-text">kg</span>
+            </div>
+            <div class="font-mono-pt text-secondary small">Child ID: {{ child_id }} (Locked {{ cat_code }})</div>
+          </div>
+          <div class="col-md-7">
+            <label class="form-label fw-bold small mb-1">Destination Facility ID</label>
+            <select name="{{ dest_name }}" class="form-select">
+              {% for opt in dest_opts %}
+              <option>{{ opt }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        {% endfor %}
+
+        <!-- Reject Stream + Landfill Receipt -->
+        <div class="p-3 row g-3 align-items-start">
+          <div class="col-md-5">
+            <label class="form-label fw-bold small mb-1">Rejected Wet Waste / Trash</label>
+            <div class="input-group mb-1">
+              <input type="number" step="0.1" min="0" name="reject_kg" value="{{ split_defaults.reject }}" class="form-control font-mono-pt tabular-nums mrf-stream-input" />
+              <span class="input-group-text">kg</span>
+            </div>
+            <div class="font-mono-pt text-secondary small">Non-recyclable residue</div>
+          </div>
+          <div class="col-md-7">
+            <label class="form-label fw-bold small mb-1">Reject Disposal Destination</label>
+            <select name="reject_dest" class="form-select mb-2">
+              <option>LDF-01: Municipal Sanitary Landfill (Sonsodo)</option>
+              <option>COP-102: Cement Co-Processing Plant</option>
+            </select>
+            <div class="row g-2">
+              <div class="col-sm-6">
+                <label class="pt-dropzone d-flex align-items-center justify-content-center gap-1 p-2 small fw-bold w-100 min-w-0">
+                  <span class="material-symbols-outlined text-success flex-shrink-0" style="font-size:18px">upload_file</span>
+                  <span id="mrf-ldf-label" class="text-truncate">{{ 'Sandbox Receipt: landfill_receipt_b101.pdf' if active_batch.batch_code == '#B-101' else 'Upload Landfill Receipt (>15% Reject)' }}</span>
+                  <input type="file" name="landfill_receipt" accept=".pdf,image/*" class="d-none" data-preview-target="mrf-ldf-label" />
+                </label>
+              </div>
+              <div class="col-sm-6">
+                <label class="pt-dropzone d-flex align-items-center justify-content-center gap-1 p-2 small fw-bold w-100 min-w-0">
+                  <span class="material-symbols-outlined text-success flex-shrink-0" style="font-size:18px">add_a_photo</span>
+                  <span id="mrf-bales-label" class="text-truncate">Upload Sorted Bales Photo</span>
+                  <input type="file" name="bales_photo" accept="image/*" class="d-none" data-preview-target="mrf-bales-label" />
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mass Balance Verified Bar -->
+      <div class="pt-surface-low rounded p-3 mb-4">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+          <span id="mrf-balance-text" class="fw-bold text-success tabular-nums">
+            Mass Balance Verified: {{ "{:,.1f}".format(parent_weight) }} / {{ "{:,.1f}".format(parent_weight) }} kg (Within Valid Range)
+          </span>
+          <span id="mrf-balance-pct" class="font-mono-pt fw-bold text-success">100%</span>
+        </div>
+        <div class="progress pt-progress">
+          <div id="mrf-balance-bar" class="progress-bar bg-success" style="width: 100%"></div>
+        </div>
+      </div>
+
+      <div class="pt-3 border-top d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-2">
+        {% if active_batch.status == 'SPLIT AT MRF' %}
+        <span class="text-success fw-bold small">Batch {{ active_batch.batch_code }} has already been mass-balanced and split.</span>
+        {% elif not active_batch.mrf_handshake_confirmed %}
+        <span class="text-warning fw-bold small">Confirm Gate-In Receipt within ±{{ "%.1f"|format(tolerance_pct) }}% above to unlock polymer splitting.</span>
+        {% else %}
+        <span></span>
+        {% endif %}
+        <button
+          type="submit"
+          class="btn btn-pt-success px-4 py-2 d-inline-flex align-items-center justify-content-center gap-2"
+          {% if not active_batch.mrf_handshake_confirmed or active_batch.status == 'SPLIT AT MRF' %}disabled{% endif %}
+        >
+          <span class="material-symbols-outlined" style="font-size:18px">call_split</span>
+          <span>{{ 'Already Split & Dispatched' if active_batch.status == 'SPLIT AT MRF' else 'Split & Dispatch Child Batches' }}</span>
+        </button>
+      </div>
+    </form>
+  </div>
+  {% else %}
+  <div class="pt-card p-5 text-center">
+    <p class="font-headline fs-5 mb-0">No incoming batches queued for MRF sorting.</p>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
